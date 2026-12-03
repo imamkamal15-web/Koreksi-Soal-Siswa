@@ -219,6 +219,19 @@ export function gradeBS(question: QuestionItem, studentRaw: any): QuestionGradin
   const studentDisplayParts: string[] = [];
   const keyDisplayParts: string[] = [];
 
+  let parsedTokens: string[] = [];
+  if (typeof studentRaw === 'string') {
+    const rawTrimmed = studentRaw.trim().toUpperCase();
+    if (/^[BS]+$/.test(rawTrimmed) && rawTrimmed.length > 1) {
+      parsedTokens = rawTrimmed.split('');
+    } else {
+      parsedTokens = rawTrimmed
+        .split(/[,;\s]+/)
+        .map(t => t.replace(/^#?\d+[:.\-)]/, '').trim())
+        .filter(Boolean);
+    }
+  }
+
   statements.forEach((stmt, idx) => {
     let studentAnsVal: boolean | null = null;
     if (studentRaw && typeof studentRaw === 'object' && studentRaw[stmt.id] !== undefined) {
@@ -229,11 +242,7 @@ export function gradeBS(question: QuestionItem, studentRaw: any): QuestionGradin
         studentAnsVal = u.startsWith('B') || u === 'TRUE' || u === '1';
       }
     } else if (typeof studentRaw === 'string') {
-      const tokens = studentRaw
-        .split(/[,;\s]+/)
-        .map(t => t.trim().toUpperCase())
-        .filter(Boolean);
-      const token = tokens[idx];
+      const token = parsedTokens[idx];
       if (token) {
         if (token === 'B' || token === 'BENAR' || token === 'TRUE' || token === 'T' || token === '1') {
           studentAnsVal = true;

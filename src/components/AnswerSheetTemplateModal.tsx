@@ -231,10 +231,12 @@ export const AnswerSheetTemplateModal: React.FC<AnswerSheetTemplateModalProps> =
 
                       {q.type === 'bs' && (
                         <div className="flex items-center gap-1">
-                          <div className="w-12 h-7 border-2 border-black flex items-center justify-center font-mono font-bold text-xs bg-slate-50/50 print:bg-transparent">
+                          <div className="min-w-[3.5rem] h-7 px-1 border-2 border-black flex items-center justify-center font-mono font-bold text-xs bg-slate-50/50 print:bg-transparent">
                             &nbsp;
                           </div>
-                          <span className="text-[8px] text-slate-400 font-mono">(B/S)</span>
+                          <span className="text-[8px] text-slate-400 font-mono">
+                            ({q.bsStatements && q.bsStatements.length > 2 ? `${q.bsStatements.length} B/S` : 'B/S'})
+                          </span>
                         </div>
                       )}
 
