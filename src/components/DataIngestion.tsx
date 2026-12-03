@@ -907,7 +907,7 @@ NISN: 0081234511
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-600 mt-0.5">
-                    Gunakan lembar jawaban berpetak kotak huruf balok dan marker bidik kamera resmi agar foto hasil ujian dari HP dapat dipindai OCR dengan akurasi 100%.
+                    Gunakan LJK OMR standar A4 (menghitamkan bulatan pilihan) dengan marker sudut bidik kamera agar hasil foto ujian dapat dipindai OCR dengan akurasi tinggi.
                   </p>
                 </div>
               </div>

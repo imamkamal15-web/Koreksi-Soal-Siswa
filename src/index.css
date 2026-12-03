@@ -19,9 +19,44 @@
     margin: 15mm 15mm 15mm 15mm;
   }
 
+  @page ljk {
+    size: A4 portrait;
+    margin: 6mm;
+  }
+
   body {
     background-color: #ffffff !important;
     color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body:has(#ljk-print-portal) > *:not(#ljk-print-portal),
+  body.printing-ljk > *:not(#ljk-print-portal) {
+    display: none !important;
+  }
+
+  #ljk-print-portal {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    page: ljk;
+  }
+
+  #ljk-sheet-paper {
+    width: 100% !important;
+    max-width: 196mm !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   .no-print {

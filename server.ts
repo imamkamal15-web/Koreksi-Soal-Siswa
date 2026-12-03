@@ -358,17 +358,17 @@ app.post('/api/grader/scan-camera-image', async (req: Request, res: Response) =>
       });
     }
 
-    const visionPrompt = `Anda adalah asisten OCR cerdas khusus membaca lembar jawaban siswa Indonesia (baik format LJK standar A4 kotak huruf balok maupun tulisan tangan siswa di buku lembar jawaban).
+    const visionPrompt = `Anda adalah asisten OCR cerdas khusus membaca lembar jawaban siswa Indonesia (baik format LJK OMR menghitamkan/menyilang bulatan pilihan, LJK kotak huruf balok, maupun tulisan tangan siswa di kertas jawaban).
 Analisis foto lembar jawaban ini dengan sangat teliti:
 1. Temukan Identitas:
-   - Nama Siswa (studentName)
-   - NISN / Nomor Absen (nisn)
+   - Nama Siswa (studentName): baca dari kotak huruf nama atau tulisan tangan nama.
+   - NISN / Nomor Absen / Nomor Peserta (nisn): baca dari kotak angka dan/atau bulatan angka 0-9 yang dihitamkan di bawahnya.
 2. Temukan dan baca jawaban untuk setiap nomor soal (nomor 1 sampai ${expectedQuestionCount || 30}):
-   - Untuk Pilihan Ganda (PG): huruf opsi (A, B, C, D, atau E)
-   - Untuk PG Kompleks (PGK): huruf-huruf opsi terpilih (contoh: "A, C" atau "B, D")
-   - Untuk Benar/Salah (B/S): huruf B atau S per pernyataan (contoh: "B, S, B")
-   - Untuk Isian Singkat: angka atau kata isian siswa (contoh: "0,5" atau "fotosintesis")
-   - Untuk Uraian: ringkasan teks atau rumus yang ditulis siswa
+   - Untuk Pilihan Ganda (PG): lihat bulatan opsi (A, B, C, D, atau E) yang dihitamkan/diisi penuh atau huruf yang ditulis siswa.
+   - Untuk PG Kompleks (PGK): lihat seluruh bulatan opsi yang dihitamkan/terpilih (contoh: "A, C" atau "B, D").
+   - Untuk Benar/Salah (B/S): baca tiap pernyataan (P1, P2, P3, dst.) apakah bulatan B atau S yang dihitamkan, gabungkan urut (contoh: "B, S, B").
+   - Untuk Isian Singkat / Hitungan: baca angka atau kata isian tulisan tangan siswa (contoh: "0,5" atau "fotosintesis").
+   - Untuk Uraian / Esai: ringkas teks atau rumus yang ditulis siswa.
 3. Catat tingkat keterbacaan (confidenceNotes).
 
 Format respons JSON:
