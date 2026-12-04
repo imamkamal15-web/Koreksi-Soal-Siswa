@@ -1,13 +1,9 @@
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   preprocessLjkCanvas,
   type PreprocessOptions,
   type PreprocessedImageResult,
 } from './imagePreprocessor';
 import { detectMultipleChoiceOMR, type OmrDetectionResult } from './omrDetector';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 export interface PdfOmrScanOptions {
   preprocessOptions?: PreprocessOptions;
@@ -37,6 +33,12 @@ export interface PdfDocumentSession {
 }
 
 export async function openPdfForScanning(file: File): Promise<PdfDocumentSession> {
+  const [pdfjsLib, workerMod] = await Promise.all([
+    import('pdfjs-dist'),
+    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+  ]);
+  pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
+
   const arrayBuffer = await file.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({
     data: new Uint8Array(arrayBuffer),

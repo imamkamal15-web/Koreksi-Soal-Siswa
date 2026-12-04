@@ -55,7 +55,11 @@ export default function App() {
     );
   }
 
-  return <TeacherDashboard />;
+  return (
+    <ErrorBoundary fallbackTitle="Aplikasi Mengalami Kendala Teknis">
+      <TeacherDashboard />
+    </ErrorBoundary>
+  );
 }
 
 function TeacherDashboard() {
@@ -69,6 +73,9 @@ function TeacherDashboard() {
   const [meta, setMeta] = useState<SchoolAssessmentMeta>(loadDraftMeta);
   const [questions, setQuestions] = useState<QuestionItem[]>(loadDraftQuestions);
   const [submissions, setSubmissions] = useState<StudentSubmission[]>(loadDraftSubmissions);
+
+  const safeQuestions = Array.isArray(questions) ? questions : [];
+  const safeSubmissions = Array.isArray(submissions) ? submissions : [];
 
   useEffect(() => {
     saveDraftMeta(meta);
@@ -316,23 +323,28 @@ function TeacherDashboard() {
       {/* VIEW 2: Data Ingestion (CSV / OCR Scan / Form) */}
       {activeTab === 'import' && (
         <div className="space-y-6">
-          <DataIngestion
-            meta={meta}
-            questions={questions}
-            submissions={submissions}
-            onChange={setSubmissions}
-            gasConfig={gasConfig}
-            onOpenGasModal={() => setIsGasModalOpen(true)}
-            onPullFromGas={handlePullFromGas}
-            isPullingGas={isPullingGas}
-            onImportAndGradeOnline={handleImportAndGradeOnline}
-          />
+          <ErrorBoundary
+            fallbackTitle="Menu Impor Jawaban Mengalami Kendala"
+            onReset={() => setActiveTab('config')}
+          >
+            <DataIngestion
+              meta={meta}
+              questions={safeQuestions}
+              submissions={safeSubmissions}
+              onChange={setSubmissions}
+              gasConfig={gasConfig}
+              onOpenGasModal={() => setIsGasModalOpen(true)}
+              onPullFromGas={handlePullFromGas}
+              isPullingGas={isPullingGas}
+              onImportAndGradeOnline={handleImportAndGradeOnline}
+            />
+          </ErrorBoundary>
 
           {/* Next Step Banner */}
-          {submissions.length > 0 && (
+          {safeSubmissions.length > 0 && (
             <div className="bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between">
               <span className="text-xs text-slate-600">
-                Total <strong>{submissions.length} lembar jawaban siswa</strong> siap dikoreksi secara hibrida.
+                Total <strong>{safeSubmissions.length} lembar jawaban siswa</strong> siap dikoreksi secara hibrida.
               </span>
               <button
                 onClick={handleRunGrading}

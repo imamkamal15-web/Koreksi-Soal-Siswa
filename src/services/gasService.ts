@@ -25,9 +25,13 @@ export const DEFAULT_GAS_CONFIG: GasConfig = {
 // Retrieve stored GAS configuration from localStorage
 export function loadGasConfig(): GasConfig {
   try {
+    if (typeof localStorage === 'undefined') return DEFAULT_GAS_CONFIG;
     const raw = localStorage.getItem(GAS_CONFIG_STORAGE_KEY);
     if (raw) {
-      return { ...DEFAULT_GAS_CONFIG, ...JSON.parse(raw) };
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return { ...DEFAULT_GAS_CONFIG, ...parsed };
+      }
     }
   } catch (err) {
     console.error('Failed to load GAS config:', err);
@@ -38,6 +42,7 @@ export function loadGasConfig(): GasConfig {
 // Persist GAS configuration
 export function saveGasConfig(config: GasConfig): void {
   try {
+    if (typeof localStorage === 'undefined') return;
     localStorage.setItem(GAS_CONFIG_STORAGE_KEY, JSON.stringify(config));
   } catch (err) {
     console.error('Failed to save GAS config:', err);
@@ -367,15 +372,17 @@ export function generateDefaultExamId(subject?: string): string {
 
 export function loadOnlineExamConfig(subject?: string): TeacherOnlineExamConfig {
   try {
-    const raw = localStorage.getItem(ONLINE_EXAM_CONFIG_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.examId && parsed.token) {
-        return {
-          examId: String(parsed.examId),
-          token: String(parsed.token).toUpperCase().slice(0, 6),
-          lastPublishedAt: parsed.lastPublishedAt,
-        };
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(ONLINE_EXAM_CONFIG_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.examId && parsed.token) {
+          return {
+            examId: String(parsed.examId),
+            token: String(parsed.token).toUpperCase().slice(0, 6),
+            lastPublishedAt: parsed.lastPublishedAt ? String(parsed.lastPublishedAt) : undefined,
+          };
+        }
       }
     }
   } catch (err) {
@@ -391,6 +398,7 @@ export function loadOnlineExamConfig(subject?: string): TeacherOnlineExamConfig 
 
 export function saveOnlineExamConfig(config: TeacherOnlineExamConfig): void {
   try {
+    if (typeof localStorage === 'undefined') return;
     localStorage.setItem(ONLINE_EXAM_CONFIG_KEY, JSON.stringify(config));
   } catch (err) {
     console.error('Failed to save online exam config:', err);
@@ -401,30 +409,35 @@ export function saveOnlineExamConfig(config: TeacherOnlineExamConfig): void {
  * Strip ALL answer keys, rubrics, formulas, and model answers before publishing to students
  */
 export function sanitizeQuestionsForStudents(questions: QuestionItem[]): PublicQuestionItem[] {
-  return [...questions]
-    .sort((a, b) => a.number - b.number)
-    .map((q) => ({
-      id: q.id,
-      number: q.number,
-      type: q.type,
-      prompt: q.prompt,
-      weight: q.weight,
-      options: q.type === 'pg' ? q.options : undefined,
+  const safeList = Array.isArray(questions) ? questions.filter(Boolean) : [];
+  return [...safeList]
+    .sort((a, b) => (a?.number ?? 0) - (b?.number ?? 0))
+    .map((q, idx) => ({
+      id: q?.id || `q_${q?.number ?? idx + 1}`,
+      number: q?.number ?? idx + 1,
+      type: q?.type || 'pg',
+      prompt: q?.prompt || '',
+      weight: q?.weight ?? 1,
+      options: q?.type === 'pg' ? (Array.isArray(q?.options) ? q.options : undefined) : undefined,
       pgkOptions:
-        q.type === 'pgk'
-          ? (q.pgkOptions || []).map((opt) => ({
-              id: opt.id,
-              label: opt.label,
-            }))
+        q?.type === 'pgk'
+          ? (Array.isArray(q?.pgkOptions) ? q.pgkOptions : [])
+              .filter(Boolean)
+              .map((opt, optIdx) => ({
+                id: opt?.id || String.fromCharCode(65 + optIdx),
+                label: opt?.label || '',
+              }))
           : undefined,
       bsStatements:
-        q.type === 'bs'
-          ? (q.bsStatements || []).map((st) => ({
-              id: st.id,
-              statement: st.statement,
-            }))
+        q?.type === 'bs'
+          ? (Array.isArray(q?.bsStatements) ? q.bsStatements : [])
+              .filter(Boolean)
+              .map((st, stIdx) => ({
+                id: st?.id || `st_${stIdx + 1}`,
+                statement: st?.statement || '',
+              }))
           : undefined,
-      isMathEquivalent: q.isMathEquivalent,
+      isMathEquivalent: q?.isMathEquivalent,
     }));
 }
 
@@ -434,17 +447,20 @@ export function buildOnlineExamPayload(
   examId: string,
   token: string
 ): OnlineExamPayload {
+  const safeMeta = meta || ({} as SchoolAssessmentMeta);
+  const cleanExamId = (examId || 'UJIAN-AKTIF').trim() || 'UJIAN-AKTIF';
+  const cleanToken = (token || '').trim().toUpperCase();
   return {
-    examId: examId.trim(),
-    token: token.trim().toUpperCase(),
-    title: `Asesmen ${meta.subject || 'Pembelajaran'} - ${meta.gradeClass || 'Kelas'}`,
-    subject: meta.subject || 'Mata Pelajaran',
-    gradeClass: meta.gradeClass || '-',
-    teacherName: meta.teacherName || 'Guru',
-    schoolName: meta.schoolName || 'Sekolah',
-    semester: meta.semester || '-',
-    academicYear: meta.academicYear || '-',
-    kkm: meta.kkm || 75,
+    examId: cleanExamId,
+    token: cleanToken,
+    title: `Asesmen ${safeMeta?.subject || 'Pembelajaran'} - ${safeMeta?.gradeClass || 'Kelas'}`,
+    subject: safeMeta?.subject || 'Mata Pelajaran',
+    gradeClass: safeMeta?.gradeClass || '-',
+    teacherName: safeMeta?.teacherName || 'Guru',
+    schoolName: safeMeta?.schoolName || 'Sekolah',
+    semester: safeMeta?.semester || '-',
+    academicYear: safeMeta?.academicYear || '-',
+    kkm: safeMeta?.kkm || 75,
     publishedAt: new Date().toISOString(),
     questions: sanitizeQuestionsForStudents(questions),
   };

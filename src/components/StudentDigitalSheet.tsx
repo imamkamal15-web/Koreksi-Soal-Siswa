@@ -40,9 +40,11 @@ const getSubmissionLockKey = (examId: string) =>
 
 function loadLockedReceipt(examId: string): SubmittedReceipt | null {
   try {
+    if (typeof localStorage === 'undefined') return null;
     const raw = localStorage.getItem(getSubmissionLockKey(examId));
     if (!raw) return null;
-    return JSON.parse(raw) as SubmittedReceipt;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as SubmittedReceipt) : null;
   } catch {
     return null;
   }
@@ -50,6 +52,7 @@ function loadLockedReceipt(examId: string): SubmittedReceipt | null {
 
 function saveLockedReceipt(examId: string, receipt: SubmittedReceipt): void {
   try {
+    if (typeof localStorage === 'undefined') return;
     localStorage.setItem(getSubmissionLockKey(examId), JSON.stringify(receipt));
   } catch (err) {
     console.error('Failed to save submission lock:', err);
@@ -57,13 +60,19 @@ function saveLockedReceipt(examId: string, receipt: SubmittedReceipt): void {
 }
 
 export const StudentDigitalSheet: React.FC = () => {
-  const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  const urlParams = useMemo(
+    () =>
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search)
+        : new URLSearchParams(''),
+    []
+  );
   const urlExamId = (urlParams.get('examId') || '').trim();
   const urlGasUrl = (urlParams.get('gas') || '').trim();
 
   const resolvedGasUrl = useMemo(() => {
     if (urlGasUrl) return urlGasUrl;
-    return loadGasConfig().webAppUrl || '';
+    return loadGasConfig()?.webAppUrl || '';
   }, [urlGasUrl]);
 
   // Stage: 'gate' | 'exam' | 'submitted'
@@ -221,21 +230,26 @@ export const StudentDigitalSheet: React.FC = () => {
   };
 
   const isQuestionAnswered = (q: PublicQuestionItem): boolean => {
-    const val = answers[q.id];
+    const val = answers?.[q?.id];
     if (val === undefined || val === null) return false;
-    if (q.type === 'bs') {
+    if (q?.type === 'bs') {
       if (typeof val !== 'object') return false;
-      const totalStmts = q.bsStatements?.length || 0;
+      const totalStmts = q?.bsStatements?.length || 0;
       const answeredStmts = Object.keys(val).length;
       return totalStmts > 0 ? answeredStmts === totalStmts : answeredStmts > 0;
     }
     return String(val).trim().length > 0;
   };
 
+  const safeExamQuestions = useMemo(
+    () => (Array.isArray(exam?.questions) ? exam.questions.filter(Boolean) : []),
+    [exam]
+  );
+
   const answeredCount = useMemo(() => {
     if (!exam) return 0;
-    return exam.questions.filter((q) => isQuestionAnswered(q)).length;
-  }, [exam, answers]);
+    return safeExamQuestions.filter((q) => isQuestionAnswered(q)).length;
+  }, [exam, safeExamQuestions, answers]);
 
   // Final Submit
   const handleConfirmSubmit = async () => {
@@ -244,46 +258,48 @@ export const StudentDigitalSheet: React.FC = () => {
     setIsSubmitting(true);
 
     const res = await submitOnlineExamAnswer(resolvedGasUrl, {
-      examId: exam.examId,
+      examId: exam?.examId || urlExamId || 'UJIAN-AKTIF',
       token: tokenInput.trim().toUpperCase(),
       studentName: studentName.trim(),
       studentClass: studentClass.trim(),
       attendanceNumber: attendanceNumber.trim(),
-      answers,
+      answers: answers || {},
       tabSwitchCount,
     });
 
     setIsSubmitting(false);
 
-    if (!res.success) {
+    if (!res?.success) {
       setSubmitError(
-        res.message || 'Gagal mengirim jawaban ke server. Mohon coba klik kirim lagi.'
+        res?.message || 'Gagal mengirim jawaban ke server. Mohon coba klik kirim lagi.'
       );
       return;
     }
 
     const receipt: SubmittedReceipt = {
-      examId: exam.examId,
-      examTitle: exam.title,
-      subject: exam.subject,
+      examId: exam?.examId || urlExamId || 'UJIAN-AKTIF',
+      examTitle: exam?.title || 'Asesmen Digital Siswa',
+      subject: exam?.subject || 'Mata Pelajaran',
       studentName: studentName.trim(),
       studentClass: studentClass.trim(),
       attendanceNumber: attendanceNumber.trim(),
       submittedAt: res.timestamp || new Date().toISOString(),
       tabSwitchCount,
       answeredCount,
-      totalQuestions: exam.questions.length,
+      totalQuestions: safeExamQuestions.length,
     };
 
-    saveLockedReceipt(exam.examId, receipt);
-    if (urlExamId && urlExamId !== exam.examId) {
+    saveLockedReceipt(receipt.examId, receipt);
+    if (urlExamId && urlExamId !== receipt.examId) {
       saveLockedReceipt(urlExamId, receipt);
     }
 
     setShowConfirmModal(false);
     setLockedReceipt(receipt);
     setStage('submitted');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   // =========================================================================
@@ -524,7 +540,7 @@ export const StudentDigitalSheet: React.FC = () => {
 
           <div className="flex items-center gap-2 shrink-0">
             <div className="px-2.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-mono font-bold text-slate-800">
-              {answeredCount}/{exam.questions.length} Terjawab
+              {answeredCount}/{safeExamQuestions.length} Terjawab
             </div>
 
             <div
@@ -581,27 +597,27 @@ export const StudentDigitalSheet: React.FC = () => {
           <div className="flex items-center gap-2">
             <BookOpen className="w-4 h-4 text-blue-600 shrink-0" />
             <span>
-              Guru Pengampu: <strong className="text-slate-900">{exam.teacherName}</strong>
+              Guru Pengampu: <strong className="text-slate-900">{exam?.teacherName || 'Guru'}</strong>
             </span>
           </div>
           <div className="flex items-center gap-2 font-mono text-[11px]">
             <Clock className="w-3.5 h-3.5 text-slate-400" />
             <span>
-              {exam.semester} · TA {exam.academicYear}
+              {exam?.semester || '-'} · TA {exam?.academicYear || '-'}
             </span>
           </div>
         </div>
 
         {/* Questions List */}
         <div className="space-y-4">
-          {exam.questions.map((q) => {
+          {safeExamQuestions.map((q) => {
             const answered = isQuestionAnswered(q);
             const pgOptions =
-              q.options && q.options.length > 0
+              Array.isArray(q?.options) && q.options.length > 0
                 ? q.options
                 : ['A', 'B', 'C', 'D'];
             const pgkOptions =
-              q.pgkOptions && q.pgkOptions.length > 0
+              Array.isArray(q?.pgkOptions) && q.pgkOptions.length > 0
                 ? q.pgkOptions
                 : [
                     { id: 'A', label: 'Pilihan A' },
@@ -803,7 +819,7 @@ export const StudentDigitalSheet: React.FC = () => {
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
           <div className="text-xs text-slate-600">
             Terjawab: <strong className="text-slate-900 font-mono">{answeredCount}</strong> /{' '}
-            <strong className="font-mono">{exam.questions.length}</strong> soal
+            <strong className="font-mono">{safeExamQuestions.length}</strong> soal
           </div>
           <button
             type="button"
@@ -852,12 +868,12 @@ export const StudentDigitalSheet: React.FC = () => {
                 <div className="flex justify-between">
                   <span className="text-slate-500">Soal Terjawab</span>
                   <span className="font-mono font-bold text-emerald-700">
-                    {answeredCount} dari {exam.questions.length} soal
+                    {answeredCount} dari {safeExamQuestions.length} soal
                   </span>
                 </div>
-                {answeredCount < exam.questions.length && (
+                {answeredCount < safeExamQuestions.length && (
                   <div className="text-[11px] text-amber-800 font-semibold pt-1">
-                    Masih ada {exam.questions.length - answeredCount} soal yang belum diisi.
+                    Masih ada {safeExamQuestions.length - answeredCount} soal yang belum diisi.
                   </div>
                 )}
               </div>

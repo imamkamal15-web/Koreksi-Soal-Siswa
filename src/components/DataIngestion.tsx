@@ -79,12 +79,15 @@ export const DataIngestion: React.FC<DataIngestionProps> = ({
   const [showAnswerSheetModal, setShowAnswerSheetModal] = useState(false);
   const [copiedClipboard, setCopiedClipboard] = useState(false);
 
-  // Online Exam (Via Link) State
-  const initialOnlineCfg = loadOnlineExamConfig(meta?.subject);
-  const [onlineExamId, setOnlineExamId] = useState<string>(initialOnlineCfg.examId);
-  const [onlineToken, setOnlineToken] = useState<string>(initialOnlineCfg.token);
+  const safeQuestions = Array.isArray(questions) ? questions.filter(Boolean) : [];
+  const safeSubmissions = Array.isArray(submissions) ? submissions.filter(Boolean) : [];
+
+  // Online Exam (Via Link) State (lazy initialized safely)
+  const [onlineConfigInit] = useState(() => loadOnlineExamConfig(meta?.subject));
+  const [onlineExamId, setOnlineExamId] = useState<string>(onlineConfigInit?.examId || 'UJIAN-AKTIF');
+  const [onlineToken, setOnlineToken] = useState<string>(onlineConfigInit?.token || 'ABC123');
   const [lastPublishedAt, setLastPublishedAt] = useState<string | undefined>(
-    initialOnlineCfg.lastPublishedAt
+    onlineConfigInit?.lastPublishedAt
   );
   const [isPublishingOnline, setIsPublishingOnline] = useState(false);
   const [isPullingOnline, setIsPullingOnline] = useState(false);
@@ -128,10 +131,10 @@ NISN: 0081234511
   // Direct PDF Batch Scan State (in Tab 4 OCR)
   const [usePrecisionOmrPdf, setUsePrecisionOmrPdf] = useState(true);
   const pdfCancelRef = useRef(false);
-  const submissionsCountRef = useRef(submissions.length);
+  const submissionsCountRef = useRef(safeSubmissions.length);
   useEffect(() => {
-    submissionsCountRef.current = submissions.length;
-  }, [submissions.length]);
+    submissionsCountRef.current = safeSubmissions.length;
+  }, [safeSubmissions.length]);
 
   const [pdfScanState, setPdfScanState] = useState<{
     fileName: string;
@@ -173,26 +176,26 @@ NISN: 0081234511
       }
 
       // Check whether col 0 is number/absen or name
-      let name = `Siswa ${submissions.length + rowIdx + 1}`;
-      let nisn = `0081234${submissions.length + rowIdx + 1}`;
+      let name = `Siswa ${safeSubmissions.length + rowIdx + 1}`;
+      let nisn = `0081234${safeSubmissions.length + rowIdx + 1}`;
       let answerStartIndex = 0;
 
       if (/^\d+$/.test(cols[0]) && cols[1] && !/^\d+$/.test(cols[1])) {
         // [1, "Ahmad Faiz", "008123...", "A", "B", ...]
         name = cols[1];
-        nisn = cols[2] && /^\d+$/.test(cols[2]) ? cols[2] : `0081234${submissions.length + rowIdx + 1}`;
+        nisn = cols[2] && /^\d+$/.test(cols[2]) ? cols[2] : `0081234${safeSubmissions.length + rowIdx + 1}`;
         answerStartIndex = cols[2] && /^\d+$/.test(cols[2]) ? 3 : 2;
       } else if (cols[0] && !/^\d+$/.test(cols[0])) {
         // ["Ahmad Faiz", "008123...", "A", "B", ...]
         name = cols[0];
-        nisn = cols[1] && /^\d+$/.test(cols[1]) ? cols[1] : `0081234${submissions.length + rowIdx + 1}`;
+        nisn = cols[1] && /^\d+$/.test(cols[1]) ? cols[1] : `0081234${safeSubmissions.length + rowIdx + 1}`;
         answerStartIndex = cols[1] && /^\d+$/.test(cols[1]) ? 2 : 1;
       }
 
       const answers: Record<string, any> = {};
-      questions.forEach((q, qIdx) => {
+      safeQuestions.forEach((q, qIdx) => {
         const val = cols[answerStartIndex + qIdx] !== undefined ? cols[answerStartIndex + qIdx] : '';
-        answers[q.id] = val;
+        if (q?.id) answers[q.id] = val;
       });
 
       newStudents.push({
@@ -204,7 +207,7 @@ NISN: 0081234511
     });
 
     if (newStudents.length > 0) {
-      onChange([...submissions, ...newStudents]);
+      onChange([...safeSubmissions, ...newStudents]);
       setExcelPasteText('');
       setActiveImportMode('table');
     }
@@ -283,9 +286,9 @@ NISN: 0081234511
       const answers: Record<string, any> = {};
       const answerStart = firstSoalIdx !== -1 ? firstSoalIdx : Math.max(nameColIdx, nisnColIdx) + 1;
 
-      questions.forEach((q, qIdx) => {
+      safeQuestions.forEach((q, qIdx) => {
         const val = cols[answerStart + qIdx] !== undefined ? cols[answerStart + qIdx] : '';
-        answers[q.id] = val;
+        if (q?.id) answers[q.id] = val;
       });
 
       newStudents.push({
@@ -296,7 +299,7 @@ NISN: 0081234511
       });
     });
 
-    onChange([...submissions, ...newStudents]);
+    onChange([...safeSubmissions, ...newStudents]);
     setActiveImportMode('table');
   };
 
@@ -319,22 +322,22 @@ NISN: 0081234511
   // 3. Process OCR Scan
   const handleProcessOcr = () => {
     if (!ocrRawText.trim()) return;
-    const parsed = parseRawOcrSubmission(ocrRawText, questions.length);
+    const parsed = parseRawOcrSubmission(ocrRawText, safeQuestions.length);
     const notes: string[] = [];
 
     const newSubmissions: StudentSubmission[] = parsed.map((p, idx) => {
-      notes.push(...p.cleanedLog);
+      notes.push(...(p.cleanedLog || []));
       return {
         id: `ocr_std_${Date.now()}_${idx}`,
         nisn: p.nisn,
         name: p.studentName,
-        answers: p.cleanedAnswers,
+        answers: p.cleanedAnswers || {},
         needsReviewMap: p.needsReviewMap,
       };
     });
 
     setOcrCleanedNotes(notes.length > 0 ? notes : ['Normalisasi OCR berhasil tanpa kendala.']);
-    onChange([...submissions, ...newSubmissions]);
+    onChange([...safeSubmissions, ...newSubmissions]);
     setActiveImportMode('table');
   };
 
@@ -506,19 +509,19 @@ NISN: 0081234511
       'No',
       'Nama_Siswa',
       'NISN',
-      ...questions.map(q => `Soal_${q.number}_${q.type.toUpperCase()}`),
+      ...safeQuestions.map(q => `Soal_${q?.number ?? ''}_${(q?.type || 'pg').toUpperCase()}`),
     ];
 
     const sampleRow1 = [
       '1',
       'Ahmad Faiz Fadhlullah',
       '0081234501',
-      ...questions.map(q => {
-        if (q.type === 'pg') return q.correctOption || 'B';
-        if (q.type === 'pgk') return 'A, C, D';
-        if (q.type === 'bs') return 'B, S, B';
-        if (q.type === 'isian') return q.isMathEquivalent ? '0.5' : 'fotosintesis';
-        if (q.type === 'hitungan') return 'a=F/m=5';
+      ...safeQuestions.map(q => {
+        if (q?.type === 'pg') return q.correctOption || 'B';
+        if (q?.type === 'pgk') return 'A, C, D';
+        if (q?.type === 'bs') return 'B, S, B';
+        if (q?.type === 'isian') return q.isMathEquivalent ? '0.5' : 'fotosintesis';
+        if (q?.type === 'hitungan') return 'a=F/m=5';
         return 'Penjelasan jawaban siswa...';
       }),
     ];
@@ -527,12 +530,12 @@ NISN: 0081234511
       '2',
       'Bernadetta Larasati',
       '0081234502',
-      ...questions.map(q => {
-        if (q.type === 'pg') return q.correctOption || 'B';
-        if (q.type === 'pgk') return 'A, C';
-        if (q.type === 'bs') return 'B, B, B';
-        if (q.type === 'isian') return q.isMathEquivalent ? '1/2' : 'fotosintesa';
-        if (q.type === 'hitungan') return 'a=4';
+      ...safeQuestions.map(q => {
+        if (q?.type === 'pg') return q.correctOption || 'B';
+        if (q?.type === 'pgk') return 'A, C';
+        if (q?.type === 'bs') return 'B, B, B';
+        if (q?.type === 'isian') return q.isMathEquivalent ? '1/2' : 'fotosintesa';
+        if (q?.type === 'hitungan') return 'a=4';
         return 'Jawaban peredaran darah...';
       }),
     ];
@@ -550,7 +553,7 @@ NISN: 0081234511
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `Template_Nilai_${questions.length}_Soal_Kolom_Terpisah.csv`);
+    link.setAttribute('download', `Template_Nilai_${safeQuestions.length}_Soal_Kolom_Terpisah.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -562,13 +565,13 @@ NISN: 0081234511
       'No',
       'Nama_Siswa',
       'NISN',
-      ...questions.map(q => `Soal_${q.number}_${q.type.toUpperCase()}`),
+      ...safeQuestions.map(q => `Soal_${q?.number ?? ''}_${(q?.type || 'pg').toUpperCase()}`),
     ];
     const sampleRow = [
       '1',
       'Nama Siswa Contoh',
       '0081234501',
-      ...questions.map(q => (q.type === 'pg' ? q.correctOption || 'A' : q.type === 'pgk' ? 'A, C' : 'Jawaban')),
+      ...safeQuestions.map(q => (q?.type === 'pg' ? q.correctOption || 'A' : q?.type === 'pgk' ? 'A, C' : 'Jawaban')),
     ];
 
     const clipboardText = headers.join('\t') + '\n' + sampleRow.join('\t');
@@ -612,26 +615,26 @@ NISN: 0081234511
 
   // Add a blank row to the table
   const handleAddBlankRow = () => {
-    const newIdx = submissions.length + 1;
+    const newIdx = safeSubmissions.length + 1;
     const newStudent: StudentSubmission = {
       id: `row_${Date.now()}`,
       nisn: `00812345${newIdx < 10 ? '0' + newIdx : newIdx}`,
       name: `Siswa ${newIdx}`,
       answers: {},
     };
-    onChange([...submissions, newStudent]);
+    onChange([...safeSubmissions, newStudent]);
   };
 
   // Update cell in table
   const handleUpdateStudentCell = (studentId: string, field: 'name' | 'nisn' | string, val: string) => {
-    const updated = submissions.map(sub => {
+    const updated = safeSubmissions.map(sub => {
       if (sub.id !== studentId) return sub;
       if (field === 'name') return { ...sub, name: val };
       if (field === 'nisn') return { ...sub, nisn: val };
       return {
         ...sub,
         answers: {
-          ...sub.answers,
+          ...(sub.answers || {}),
           [field]: val,
         },
       };
@@ -640,37 +643,53 @@ NISN: 0081234511
   };
 
   const handleRemoveStudent = (id: string) => {
-    onChange(submissions.filter(s => s.id !== id));
+    onChange(safeSubmissions.filter(s => s?.id !== id));
   };
 
   // Online Exam Helpers
   const buildStudentShareLink = (targetExamId: string): string => {
-    const base = `${window.location.origin}${window.location.pathname}`;
+    const base =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}${window.location.pathname}`
+        : '';
     const params = new URLSearchParams({
       mode: 'student',
-      examId: targetExamId.trim() || 'UJIAN-AKTIF',
+      examId: (targetExamId || '').trim() || 'UJIAN-AKTIF',
     });
     if (gasConfig?.webAppUrl?.trim()) {
       params.set('gas', gasConfig.webAppUrl.trim());
     }
-    return `${base}?${params.toString()}`;
+    return base ? `${base}?${params.toString()}` : `?${params.toString()}`;
+  };
+
+  const formatPublishedTime = (iso?: string): string => {
+    if (!iso) return '';
+    try {
+      const dt = new Date(iso);
+      return isNaN(dt.getTime()) ? '' : dt.toLocaleTimeString('id-ID');
+    } catch {
+      return '';
+    }
   };
 
   const copyTextSafe = async (text: string): Promise<boolean> => {
     try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
         return true;
       }
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-      return true;
+      if (typeof document !== 'undefined') {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        return true;
+      }
+      return false;
     } catch {
       return false;
     }
@@ -680,7 +699,7 @@ NISN: 0081234511
     const newToken = generateExamToken();
     setOnlineToken(newToken);
     saveOnlineExamConfig({
-      examId: onlineExamId.trim() || 'UJIAN-AKTIF',
+      examId: (onlineExamId || '').trim() || 'UJIAN-AKTIF',
       token: newToken,
       lastPublishedAt,
     });
@@ -692,7 +711,7 @@ NISN: 0081234511
 
   const handlePublishAndCopyLink = async () => {
     setOnlineNotice(null);
-    if (questions.length === 0) {
+    if (safeQuestions.length === 0) {
       setOnlineNotice({
         type: 'error',
         message: 'Belum ada butir soal. Tambahkan soal di tab Perangkat Soal terlebih dahulu.',
@@ -700,86 +719,104 @@ NISN: 0081234511
       return;
     }
 
-    const cleanExamId = onlineExamId.trim() || 'UJIAN-AKTIF';
-    const cleanToken = onlineToken.trim().toUpperCase() || generateExamToken();
+    const cleanExamId = (onlineExamId || '').trim() || 'UJIAN-AKTIF';
+    const cleanToken = (onlineToken || '').trim().toUpperCase() || generateExamToken();
     setOnlineExamId(cleanExamId);
     setOnlineToken(cleanToken);
 
     setIsPublishingOnline(true);
-    const payload = buildOnlineExamPayload(
-      meta || DEFAULT_SCHOOL_META,
-      questions,
-      cleanExamId,
-      cleanToken
-    );
-    const res = await publishOnlineExamToGas(gasConfig?.webAppUrl, payload);
-    setIsPublishingOnline(false);
+    try {
+      const payload = buildOnlineExamPayload(
+        meta || DEFAULT_SCHOOL_META,
+        safeQuestions,
+        cleanExamId,
+        cleanToken
+      );
+      const res = await publishOnlineExamToGas(gasConfig?.webAppUrl, payload);
 
-    if (!res.success) {
+      if (!res?.success) {
+        setOnlineNotice({
+          type: 'error',
+          message: res?.message || 'Gagal mempublikasikan soal ke Google Sheets.',
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      setLastPublishedAt(nowIso);
+      saveOnlineExamConfig({
+        examId: cleanExamId,
+        token: cleanToken,
+        lastPublishedAt: nowIso,
+      });
+
+      const shareUrl = buildStudentShareLink(cleanExamId);
+      const copied = await copyTextSafe(shareUrl);
+      if (copied) {
+        setCopiedStudentLink(true);
+        setTimeout(() => setCopiedStudentLink(false), 3500);
+      }
+
+      setOnlineNotice({
+        type: 'success',
+        message: `${res.message} ${copied ? 'Link ujian siswa telah disalin ke clipboard!' : 'Silakan salin link siswa di bawah.'}`,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
       setOnlineNotice({
         type: 'error',
-        message: res.message || 'Gagal mempublikasikan soal ke Google Sheets.',
+        message: `Terjadi kendala saat mempublikasikan soal: ${msg}`,
       });
-      return;
+    } finally {
+      setIsPublishingOnline(false);
     }
-
-    const nowIso = new Date().toISOString();
-    setLastPublishedAt(nowIso);
-    saveOnlineExamConfig({
-      examId: cleanExamId,
-      token: cleanToken,
-      lastPublishedAt: nowIso,
-    });
-
-    const shareUrl = buildStudentShareLink(cleanExamId);
-    const copied = await copyTextSafe(shareUrl);
-    if (copied) {
-      setCopiedStudentLink(true);
-      setTimeout(() => setCopiedStudentLink(false), 3500);
-    }
-
-    setOnlineNotice({
-      type: 'success',
-      message: `${res.message} ${copied ? 'Link ujian siswa telah disalin ke clipboard!' : 'Silakan salin link siswa di bawah.'}`,
-    });
   };
 
   const handlePullOnlineAnswers = async () => {
     setOnlineNotice(null);
     setIsPullingOnline(true);
-    const res = await pullOnlineAnswersFromGas(
-      gasConfig?.webAppUrl,
-      onlineExamId.trim() || undefined,
-      questions
-    );
-    setIsPullingOnline(false);
+    try {
+      const res = await pullOnlineAnswersFromGas(
+        gasConfig?.webAppUrl,
+        (onlineExamId || '').trim() || undefined,
+        safeQuestions
+      );
 
-    if (!res.success || !res.students) {
+      if (!res?.success || !Array.isArray(res?.students)) {
+        setOnlineNotice({
+          type: 'error',
+          message: res?.message || 'Gagal menarik jawaban ujian online.',
+        });
+        return;
+      }
+
+      if (res.students.length === 0) {
+        setOnlineNotice({
+          type: 'error',
+          message: `Belum ada jawaban masuk untuk ID Ujian "${onlineExamId}".`,
+        });
+        return;
+      }
+
+      if (onImportAndGradeOnline) {
+        await onImportAndGradeOnline(res.students);
+      } else {
+        onChange((prev) => [...(Array.isArray(prev) ? prev : []), ...(res.students || [])]);
+        setActiveImportMode('table');
+      }
+      setOnlineNotice({
+        type: 'success',
+        message: res.message,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
       setOnlineNotice({
         type: 'error',
-        message: res.message || 'Gagal menarik jawaban ujian online.',
+        message: `Terjadi kendala saat menarik jawaban online: ${msg}`,
       });
-      return;
+    } finally {
+      setIsPullingOnline(false);
     }
-
-    if (res.students.length === 0) {
-      setOnlineNotice({
-        type: 'error',
-        message: `Belum ada jawaban masuk untuk ID Ujian "${onlineExamId}".`,
-      });
-      return;
-    }
-
-    if (onImportAndGradeOnline) {
-      await onImportAndGradeOnline(res.students);
-    } else {
-      onChange((prev) => [...prev, ...res.students!]);
-      setActiveImportMode('table');
-    }
-    setOnlineNotice({
-      type: 'success',
-      message: res.message,
-    });
   };
 
   return (
@@ -800,9 +837,9 @@ NISN: 0081234511
             </button>
           </div>
           <div className="flex items-center gap-2 text-[10px] sm:text-xs text-slate-500 mt-1 flex-wrap">
-            <span>Siswa: <strong className="text-slate-900 font-mono">{submissions.length}</strong></span>
+            <span>Siswa: <strong className="text-slate-900 font-mono">{safeSubmissions.length}</strong></span>
             <span>·</span>
-            <span>Kolom Soal: <strong className="text-slate-900 font-mono">{questions.length} butir</strong></span>
+            <span>Kolom Soal: <strong className="text-slate-900 font-mono">{safeQuestions.length} butir</strong></span>
             <span>·</span>
             <span className="text-emerald-700 font-medium">1 Kolom per Soal</span>
           </div>
@@ -865,7 +902,7 @@ NISN: 0081234511
             <span className="sm:hidden">Unduh</span>
           </button>
 
-          {submissions.length === 0 ? (
+          {safeSubmissions.length === 0 ? (
             <button
               onClick={() => onChange(SAMPLE_STUDENTS)}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors border border-blue-200 shadow-2xs"
@@ -916,7 +953,7 @@ NISN: 0081234511
           >
             <Table className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span>Tabel</span>
-            <span className="text-[9px] font-mono text-slate-400">({submissions.length})</span>
+            <span className="text-[9px] font-mono text-slate-400">({safeSubmissions.length})</span>
           </button>
 
           <button
@@ -994,224 +1031,229 @@ NISN: 0081234511
 
         {/* TAB UJIAN ONLINE (VIA LINK) */}
         {activeImportMode === 'online' && (
-          <div className="space-y-4">
-            <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Globe className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <h3 className="text-xs sm:text-sm font-bold text-emerald-950">
-                    Mode Lembar Jawaban Digital Siswa (Via Link &amp; Token)
-                  </h3>
-                </div>
-                <p className="text-[11px] text-emerald-900 leading-relaxed">
-                  Siswa mengerjakan langsung dari HP/laptop lewat link khusus, wajib memasukkan <strong>Token Ujian</strong>, tanpa melihat kunci jawaban, serta dilengkapi deteksi perpindahan tab browser.
-                </p>
-              </div>
-              <div className="shrink-0">
-                <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
-                    gasConfig?.isConnected
-                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                      : 'bg-amber-100 text-amber-800 border-amber-300'
-                  }`}
-                >
-                  <Cloud className="w-3 h-3" />
-                  <span>
-                    {gasConfig?.isConnected ? 'GAS Google Sheets Aktif' : 'Mode Lokal (Belum Hubung GAS)'}
-                  </span>
-                </span>
-              </div>
-            </div>
-
-            {!gasConfig?.isConnected && (
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-start gap-2">
-                  <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                  <span className="text-[11px]">
-                    Agar siswa dapat membuka link dari HP masing-masing dan jawaban tersimpan ke Google Sheets <code>Jawaban_Online</code>, hubungkan Google Apps Script (GAS) terlebih dahulu. Tanpa GAS, link hanya dapat diuji di browser yang sama.
-                  </span>
-                </div>
-                {onOpenGasModal && (
-                  <button
-                    type="button"
-                    onClick={onOpenGasModal}
-                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold shrink-0"
-                  >
-                    Hubungkan GAS
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Pengaturan ID Ujian & Token Ujian */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-                <label className="block text-xs font-bold text-slate-800">
-                  Kode / ID Paket Ujian (ExamID)
-                </label>
-                <input
-                  type="text"
-                  value={onlineExamId}
-                  onChange={(e) => {
-                    const val = e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-                    setOnlineExamId(val);
-                    saveOnlineExamConfig({
-                      examId: val || 'UJIAN-AKTIF',
-                      token: onlineToken,
-                      lastPublishedAt,
-                    });
-                  }}
-                  placeholder="Contoh: IPAS-5B"
-                  className="w-full px-3 py-2 text-xs font-mono font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-600"
-                />
-                <p className="text-[10px] text-slate-500">
-                  Digunakan untuk memisahkan sesi ujian di sheet <code>Ujian_Aktif</code> dan <code>Jawaban_Online</code>.
-                </p>
-              </div>
-
-              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-bold text-slate-800">
-                    Token Ujian Aktif (6 Karakter)
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleRegenerateToken}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:text-blue-900"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>Acak Token</span>
-                  </button>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <KeyRound className="w-4 h-4 text-emerald-700 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      maxLength={6}
-                      value={onlineToken}
-                      onChange={(e) => {
-                        const clean = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-                        setOnlineToken(clean);
-                        saveOnlineExamConfig({
-                          examId: onlineExamId || 'UJIAN-AKTIF',
-                          token: clean,
-                          lastPublishedAt,
-                        });
-                      }}
-                      className="w-full pl-9 pr-3 py-2 text-sm font-mono font-black tracking-[0.25em] uppercase bg-white border border-emerald-300 rounded-lg text-emerald-950 focus:outline-none focus:ring-1 focus:ring-emerald-600"
-                    />
+          <ErrorBoundary
+            fallbackTitle="Panel Ujian Online Mengalami Kendala"
+            onReset={() => setActiveImportMode('table')}
+          >
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Globe className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <h3 className="text-xs sm:text-sm font-bold text-emerald-950">
+                      Mode Lembar Jawaban Digital Siswa (Via Link &amp; Token)
+                    </h3>
                   </div>
+                  <p className="text-[11px] text-emerald-900 leading-relaxed">
+                    Siswa mengerjakan langsung dari HP/laptop lewat link khusus, wajib memasukkan <strong>Token Ujian</strong>, tanpa melihat kunci jawaban, serta dilengkapi deteksi perpindahan tab browser.
+                  </p>
                 </div>
-                <p className="text-[10px] text-slate-500">
-                  Bagikan token ini ke siswa sesaat sebelum ujian dimulai.
-                </p>
-              </div>
-            </div>
-
-            {/* Tombol Aksi Publikasi & Tarik Jawaban */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={handlePublishAndCopyLink}
-                disabled={isPublishingOnline || questions.length === 0}
-                className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white text-xs font-bold rounded-xl shadow-xs transition-colors"
-              >
-                {copiedStudentLink ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
-                <span>
-                  {isPublishingOnline
-                    ? 'Mempublikasikan Soal...'
-                    : copiedStudentLink
-                    ? 'Soal Aktif & Link Tersalin!'
-                    : 'Publikasikan Soal & Salin Link Siswa'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handlePullOnlineAnswers}
-                disabled={isPullingOnline}
-                className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 text-white text-xs font-bold rounded-xl shadow-xs transition-colors"
-              >
-                <Download className="w-4 h-4" />
-                <span>
-                  {isPullingOnline
-                    ? 'Menarik Jawaban...'
-                    : 'Tarik Jawaban Online & Koreksi'}
-                </span>
-              </button>
-
-              <a
-                href={buildStudentShareLink(onlineExamId)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold border border-slate-300 rounded-xl transition-colors"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Pratinjau Halaman Siswa</span>
-              </a>
-            </div>
-
-            {onlineNotice && (
-              <div
-                className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
-                  onlineNotice.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
-                    : 'bg-rose-50 border-rose-200 text-rose-900'
-                }`}
-              >
-                {onlineNotice.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                )}
-                <span>{onlineNotice.message}</span>
-              </div>
-            )}
-
-            {/* Kotak Link Siswa Siap Share */}
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-bold text-slate-800">Link Akses Siswa:</span>
-                {lastPublishedAt && (
-                  <span className="font-mono text-slate-500">
-                    Terakhir publikasi: {new Date(lastPublishedAt).toLocaleTimeString('id-ID')}
+                <div className="shrink-0">
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+                      gasConfig?.isConnected
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                        : 'bg-amber-100 text-amber-800 border-amber-300'
+                    }`}
+                  >
+                    <Cloud className="w-3 h-3" />
+                    <span>
+                      {gasConfig?.isConnected ? 'GAS Google Sheets Aktif' : 'Mode Lokal (Belum Hubung GAS)'}
+                    </span>
                   </span>
-                )}
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  readOnly
-                  value={buildStudentShareLink(onlineExamId)}
-                  className="flex-1 px-3 py-1.5 text-[11px] font-mono text-slate-700 bg-white border border-slate-300 rounded-lg"
-                />
+
+              {!gasConfig?.isConnected && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <span className="text-[11px]">
+                      Agar siswa dapat membuka link dari HP masing-masing dan jawaban tersimpan ke Google Sheets <code>Jawaban_Online</code>, hubungkan Google Apps Script (GAS) terlebih dahulu. Tanpa GAS, link hanya dapat diuji di browser yang sama.
+                    </span>
+                  </div>
+                  {onOpenGasModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenGasModal}
+                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold shrink-0"
+                    >
+                      Hubungkan GAS
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Pengaturan ID Ujian & Token Ujian */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                  <label className="block text-xs font-bold text-slate-800">
+                    Kode / ID Paket Ujian (ExamID)
+                  </label>
+                  <input
+                    type="text"
+                    value={onlineExamId || ''}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+                      setOnlineExamId(val);
+                      saveOnlineExamConfig({
+                        examId: val || 'UJIAN-AKTIF',
+                        token: onlineToken || 'ABC123',
+                        lastPublishedAt,
+                      });
+                    }}
+                    placeholder="Contoh: IPAS-5B"
+                    className="w-full px-3 py-2 text-xs font-mono font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                  />
+                  <p className="text-[10px] text-slate-500">
+                    Digunakan untuk memisahkan sesi ujian di sheet <code>Ujian_Aktif</code> dan <code>Jawaban_Online</code>.
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-bold text-slate-800">
+                      Token Ujian Aktif (6 Karakter)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleRegenerateToken}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:text-blue-900"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Acak Token</span>
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <KeyRound className="w-4 h-4 text-emerald-700 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        maxLength={6}
+                        value={onlineToken || ''}
+                        onChange={(e) => {
+                          const clean = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+                          setOnlineToken(clean);
+                          saveOnlineExamConfig({
+                            examId: onlineExamId || 'UJIAN-AKTIF',
+                            token: clean,
+                            lastPublishedAt,
+                          });
+                        }}
+                        className="w-full pl-9 pr-3 py-2 text-sm font-mono font-black tracking-[0.25em] uppercase bg-white border border-emerald-300 rounded-lg text-emerald-950 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-slate-500">
+                    Bagikan token ini ke siswa sesaat sebelum ujian dimulai.
+                  </p>
+                </div>
+              </div>
+
+              {/* Tombol Aksi Publikasi & Tarik Jawaban */}
+              <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={async () => {
-                    const ok = await copyTextSafe(buildStudentShareLink(onlineExamId));
-                    if (ok) {
-                      setCopiedStudentLink(true);
-                      setTimeout(() => setCopiedStudentLink(false), 3000);
-                    }
-                  }}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg inline-flex items-center gap-1 shrink-0"
+                  onClick={handlePublishAndCopyLink}
+                  disabled={isPublishingOnline || safeQuestions.length === 0}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white text-xs font-bold rounded-xl shadow-xs transition-colors"
                 >
-                  {copiedStudentLink ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Tersalin</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Salin</span>
-                    </>
-                  )}
+                  {copiedStudentLink ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
+                  <span>
+                    {isPublishingOnline
+                      ? 'Mempublikasikan Soal...'
+                      : copiedStudentLink
+                      ? 'Soal Aktif & Link Tersalin!'
+                      : 'Publikasikan Soal & Salin Link Siswa'}
+                  </span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={handlePullOnlineAnswers}
+                  disabled={isPullingOnline}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 text-white text-xs font-bold rounded-xl shadow-xs transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>
+                    {isPullingOnline
+                      ? 'Menarik Jawaban...'
+                      : 'Tarik Jawaban Online & Koreksi'}
+                  </span>
+                </button>
+
+                <a
+                  href={buildStudentShareLink(onlineExamId)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold border border-slate-300 rounded-xl transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Pratinjau Halaman Siswa</span>
+                </a>
+              </div>
+
+              {onlineNotice && (
+                <div
+                  className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                    onlineNotice.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                      : 'bg-rose-50 border-rose-200 text-rose-900'
+                  }`}
+                >
+                  {onlineNotice.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  )}
+                  <span>{onlineNotice.message}</span>
+                </div>
+              )}
+
+              {/* Kotak Link Siswa Siap Share */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-slate-800">Link Akses Siswa:</span>
+                  {formatPublishedTime(lastPublishedAt) && (
+                    <span className="font-mono text-slate-500">
+                      Terakhir publikasi: {formatPublishedTime(lastPublishedAt)}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={buildStudentShareLink(onlineExamId)}
+                    className="flex-1 px-3 py-1.5 text-[11px] font-mono text-slate-700 bg-white border border-slate-300 rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await copyTextSafe(buildStudentShareLink(onlineExamId));
+                      if (ok) {
+                        setCopiedStudentLink(true);
+                        setTimeout(() => setCopiedStudentLink(false), 3000);
+                      }
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg inline-flex items-center gap-1 shrink-0"
+                  >
+                    {copiedStudentLink ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Tersalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Salin</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          </ErrorBoundary>
         )}
 
         {/* TAB 0: CAMERA / FOTO SCAN OCR (Hanya Aktif Saat Dipilih Guru) */}
@@ -1221,14 +1263,14 @@ NISN: 0081234511
             onReset={() => setActiveImportMode('ocr')}
           >
             <CameraOcrScanner
-              questions={questions}
-              onAddSubmission={(newSub) => onChange((prev) => [...prev, newSub])}
+              questions={safeQuestions}
+              onAddSubmission={(newSub) => onChange((prev) => [...(Array.isArray(prev) ? prev : []), newSub])}
               onOpenTemplateModal={() => setShowAnswerSheetModal(true)}
               onSendToOcrText={(ocrTxt) => {
                 setOcrRawText((prev) => (prev.trim() ? `${prev}\n\n---\n${ocrTxt}` : ocrTxt));
                 setActiveImportMode('ocr');
               }}
-              existingCount={submissions.length}
+              existingCount={safeSubmissions.length}
             />
           </ErrorBoundary>
         )}
@@ -1271,25 +1313,25 @@ NISN: 0081234511
                     </th>
 
                     {/* Kolom 4 s/d Seterusnya: Kolom Soal Sendiri-Sendiri */}
-                    {questions.map((q) => (
+                    {safeQuestions.map((q) => (
                       <th
-                        key={q.id}
+                        key={q?.id || q?.number}
                         className="py-2 px-3 min-w-[130px] max-w-[190px] border-r border-slate-300 align-top bg-slate-50 hover:bg-blue-50/50 transition-colors text-center"
                       >
                         <div className="space-y-0.5">
                           <div className="font-bold text-slate-900 text-xs">
-                            Soal {q.number}
+                            Soal {q?.number ?? '-'}
                           </div>
                           <div className="text-[10px] text-blue-700 bg-blue-100/80 px-1 rounded uppercase font-semibold">
-                            {q.type}
+                            {q?.type || 'pg'}
                           </div>
                           <div className="text-[9px] text-slate-400 font-sans truncate">
-                            {q.type === 'pg' && 'Isi: A/B/C/D'}
-                            {q.type === 'pgk' && 'Isi: A, C, D'}
-                            {q.type === 'bs' && 'Isi: B, S, B'}
-                            {q.type === 'isian' && 'Isi: Jawaban'}
-                            {q.type === 'hitungan' && 'Isi: Hasil/Rumus'}
-                            {q.type === 'esai' && 'Isi: Kalimat'}
+                            {q?.type === 'pg' && 'Isi: A/B/C/D'}
+                            {q?.type === 'pgk' && 'Isi: A, C, D'}
+                            {q?.type === 'bs' && 'Isi: B, S, B'}
+                            {q?.type === 'isian' && 'Isi: Jawaban'}
+                            {q?.type === 'hitungan' && 'Isi: Hasil/Rumus'}
+                            {q?.type === 'esai' && 'Isi: Kalimat'}
                           </div>
                         </div>
                       </th>
@@ -1302,8 +1344,8 @@ NISN: 0081234511
                 </thead>
 
                 <tbody className="divide-y divide-slate-200">
-                  {submissions.map((sub, idx) => (
-                    <tr key={sub.id} className="hover:bg-blue-50/30 transition-colors">
+                  {safeSubmissions.map((sub, idx) => (
+                    <tr key={sub?.id || `std_${idx}`} className="hover:bg-blue-50/30 transition-colors">
                       {/* Sel Kolom No */}
                       <td className="py-1.5 px-3 text-center font-mono text-slate-400 border-r border-slate-200 bg-slate-50/50">
                         {idx + 1}
@@ -1313,8 +1355,8 @@ NISN: 0081234511
                       <td className="py-1 px-2 border-r border-slate-200">
                         <input
                           type="text"
-                          value={sub.name}
-                          onChange={(e) => handleUpdateStudentCell(sub.id, 'name', e.target.value)}
+                          value={sub?.name ?? ''}
+                          onChange={(e) => handleUpdateStudentCell(sub?.id, 'name', e.target.value)}
                           className="w-full text-xs font-semibold px-2 py-1 text-slate-900 bg-transparent hover:bg-white focus:bg-white border border-transparent hover:border-slate-300 focus:border-blue-600 rounded"
                           placeholder="Nama Siswa..."
                         />
@@ -1324,20 +1366,21 @@ NISN: 0081234511
                       <td className="py-1 px-2 border-r border-slate-200">
                         <input
                           type="text"
-                          value={sub.nisn}
-                          onChange={(e) => handleUpdateStudentCell(sub.id, 'nisn', e.target.value)}
+                          value={sub?.nisn ?? ''}
+                          onChange={(e) => handleUpdateStudentCell(sub?.id, 'nisn', e.target.value)}
                           className="w-full text-xs font-mono px-2 py-1 text-slate-600 bg-transparent hover:bg-white focus:bg-white border border-transparent hover:border-slate-300 focus:border-blue-600 rounded"
                           placeholder="NISN..."
                         />
                       </td>
 
                       {/* Sel Masing-Masing Nomor Soal (Kolom Sendiri) */}
-                      {questions.map((q) => {
+                      {safeQuestions.map((q) => {
+                        const ansObj = sub?.answers && typeof sub.answers === 'object' ? sub.answers : {};
                         const rawVal =
-                          sub.answers[q.id] ??
-                          sub.answers[String(q.number)] ??
-                          sub.answers[`q_${q.number}`] ??
-                          sub.answers[`q${q.number}`] ??
+                          ansObj?.[q?.id] ??
+                          ansObj?.[String(q?.number ?? '')] ??
+                          ansObj?.[`q_${q?.number ?? ''}`] ??
+                          ansObj?.[`q${q?.number ?? ''}`] ??
                           '';
                         const displayVal = Array.isArray(rawVal)
                           ? rawVal.join(', ')
@@ -1345,17 +1388,17 @@ NISN: 0081234511
                           ? Object.entries(rawVal)
                               .map(([k, v]) => `${k}:${v ? 'B' : 'S'}`)
                               .join(', ')
-                          : String(rawVal);
+                          : String(rawVal ?? '');
 
                         return (
-                          <td key={q.id} className="py-1 px-2 border-r border-slate-200">
+                          <td key={q?.id || q?.number} className="py-1 px-2 border-r border-slate-200">
                             <input
                               type="text"
                               value={displayVal}
-                              onChange={(e) => handleUpdateStudentCell(sub.id, q.id, e.target.value)}
+                              onChange={(e) => handleUpdateStudentCell(sub?.id, q?.id, e.target.value)}
                               className="w-full text-xs font-mono text-center px-2 py-1 text-slate-800 bg-transparent hover:bg-white focus:bg-white border border-transparent hover:border-slate-300 focus:border-blue-600 rounded"
                               placeholder={
-                                q.type === 'pg' ? 'A/B/C/D' : q.type === 'pgk' ? 'A, C' : 'Ketik...'
+                                q?.type === 'pg' ? 'A/B/C/D' : q?.type === 'pgk' ? 'A, C' : 'Ketik...'
                               }
                             />
                           </td>
@@ -1365,7 +1408,7 @@ NISN: 0081234511
                       {/* Sel Aksi Hapus */}
                       <td className="py-1.5 px-3 text-center">
                         <button
-                          onClick={() => handleRemoveStudent(sub.id)}
+                          onClick={() => handleRemoveStudent(sub?.id)}
                           className="p-1 text-slate-400 hover:text-red-700 rounded transition-colors"
                           title="Hapus Baris Siswa Ini"
                         >
@@ -1375,9 +1418,9 @@ NISN: 0081234511
                     </tr>
                   ))}
 
-                  {submissions.length === 0 && (
+                  {safeSubmissions.length === 0 && (
                     <tr>
-                      <td colSpan={4 + questions.length} className="py-12 text-center text-xs text-slate-500">
+                      <td colSpan={4 + safeQuestions.length} className="py-12 text-center text-xs text-slate-500">
                         <div className="max-w-md mx-auto space-y-3">
                           <p className="font-semibold text-slate-700">Tabel jawaban siswa masih kosong.</p>
                           <p className="text-[11px] text-slate-500">
@@ -1630,7 +1673,7 @@ NISN: 0081234511
                         onClick={() => setActiveImportMode('table')}
                         className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-md"
                       >
-                        Lihat Tabel ({submissions.length})
+                        Lihat Tabel ({safeSubmissions.length})
                       </button>
                     )}
                   </div>
@@ -1653,7 +1696,7 @@ NISN: 0081234511
                   <span>
                     Tersimpan otomatis per halaman: <strong>{pdfScanState.savedCount} siswa</strong> (Resolusi HD + Penajaman Kontras LJK)
                   </span>
-                  {pdfScanState.failedPages.length > 0 && (
+                  {(pdfScanState?.failedPages?.length || 0) > 0 && (
                     <span className="text-rose-700 font-semibold">
                       Gagal: {pdfScanState.failedPages.length} halaman
                     </span>
@@ -1667,9 +1710,9 @@ NISN: 0081234511
                   </div>
                 )}
 
-                {!pdfScanState.isRunning && pdfScanState.failedPages.length > 0 && (
+                {!pdfScanState.isRunning && (pdfScanState?.failedPages?.length || 0) > 0 && (
                   <div className="text-[10px] text-rose-700 bg-white p-2 rounded-lg border border-rose-200 space-y-0.5 max-h-24 overflow-y-auto">
-                    {pdfScanState.failedPages.map((fp) => (
+                    {(pdfScanState.failedPages || []).map((fp) => (
                       <div key={fp.page}>
                         Hal. {fp.page}: {fp.reason}
                       </div>
@@ -1736,12 +1779,19 @@ NISN: 0081234511
       )}
 
       {/* MODAL TEMPLATE LEMBAR JAWABAN SISWA (LJK CETAK A4) */}
-      <AnswerSheetTemplateModal
-        isOpen={showAnswerSheetModal}
-        onClose={() => setShowAnswerSheetModal(false)}
-        meta={meta || DEFAULT_SCHOOL_META}
-        questions={questions}
-      />
+      {showAnswerSheetModal && (
+        <ErrorBoundary
+          fallbackTitle="Template LJK A4 Mengalami Kendala"
+          onReset={() => setShowAnswerSheetModal(false)}
+        >
+          <AnswerSheetTemplateModal
+            isOpen={showAnswerSheetModal}
+            onClose={() => setShowAnswerSheetModal(false)}
+            meta={meta || DEFAULT_SCHOOL_META}
+            questions={safeQuestions}
+          />
+        </ErrorBoundary>
+      )}
     </div>
   );
 };
