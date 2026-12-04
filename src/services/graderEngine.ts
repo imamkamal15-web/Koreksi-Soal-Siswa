@@ -804,10 +804,19 @@ export async function gradeStudentSubmission(
         detail = gradeSinglePG(q, rawVal);
     }
 
+    const reviewReason =
+      submission.needsReviewMap?.[q.id] ??
+      submission.needsReviewMap?.[String(q.number)] ??
+      undefined;
+    if (reviewReason) {
+      detail.needsReview = true;
+      detail.reviewReason = reviewReason;
+    }
+
     questionScores[q.id] = detail;
   }
 
-  return calculateStudentTotals(
+  const totals = calculateStudentTotals(
     submission.id,
     submission.nisn,
     submission.name,
@@ -818,6 +827,13 @@ export async function gradeStudentSubmission(
     questions,
     potentialPeerTutorName
   );
+
+  return {
+    ...totals,
+    tabSwitchCount: submission.tabSwitchCount,
+    studentClass: submission.studentClass,
+    attendanceNumber: submission.attendanceNumber,
+  };
 }
 
 /**

@@ -84,6 +84,41 @@ export interface StudentSubmission {
   name: string;
   // Raw answers keyed by question ID or question Number
   answers: Record<string, any>;
+  // Optional OCR review flags keyed by question ID or question Number -> reason
+  needsReviewMap?: Record<string, string>;
+  // Optional Online Exam (Via Link) fields
+  tabSwitchCount?: number;
+  studentClass?: string;
+  attendanceNumber?: string;
+  examId?: string;
+  submittedAt?: string;
+}
+
+export interface PublicQuestionItem {
+  id: string;
+  number: number;
+  type: QuestionType;
+  prompt: string;
+  weight: number;
+  options?: string[];
+  pgkOptions?: { id: string; label: string }[];
+  bsStatements?: { id: string; statement: string }[];
+  isMathEquivalent?: boolean;
+}
+
+export interface OnlineExamPayload {
+  examId: string;
+  token: string;
+  title: string;
+  subject: string;
+  gradeClass: string;
+  teacherName: string;
+  schoolName: string;
+  semester: string;
+  academicYear: string;
+  kkm: number;
+  publishedAt: string;
+  questions: PublicQuestionItem[];
 }
 
 export interface QuestionGradingDetail {
@@ -99,6 +134,8 @@ export interface QuestionGradingDetail {
   keyAnswerDisplay: string;
   feedback: string;
   aiNotes?: string;
+  needsReview?: boolean;
+  reviewReason?: string;
   isOverridden?: boolean;
   originalScore?: number;
   overrideReason?: string;
@@ -132,6 +169,11 @@ export interface StudentGradedResult {
   objectiveMax?: number;
   subjectiveScore?: number;
   subjectiveMax?: number;
+
+  // Optional Online Exam integrity & identity metadata
+  tabSwitchCount?: number;
+  studentClass?: string;
+  attendanceNumber?: string;
 }
 
 export interface MisconceptionDetection {

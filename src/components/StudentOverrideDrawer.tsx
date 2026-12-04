@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { StudentGradedResult, QuestionItem, QuestionGradingDetail, WeightingScheme } from '../types/grader';
 import { calculateStudentTotals } from '../services/graderEngine';
-import { X, Check, Undo2, Sparkles, MessageSquare, AlertCircle } from 'lucide-react';
+import { X, Check, Undo2, Sparkles, MessageSquare, AlertCircle, AlertTriangle, CheckCircle2, ShieldAlert } from 'lucide-react';
 
 interface StudentOverrideDrawerProps {
   student: StudentGradedResult | null;
@@ -27,18 +27,20 @@ export const StudentOverrideDrawer: React.FC<StudentOverrideDrawerProps> = ({
     student ? { ...student.questionScores } : {}
   );
   const [personalNotes, setPersonalNotes] = useState(student?.personalFeedbackNotes || '');
+  const [onlyFlagged, setOnlyFlagged] = useState(false);
 
   useEffect(() => {
     if (isOpen && student) {
       setLocalScores({ ...student.questionScores });
       setPersonalNotes(student.personalFeedbackNotes || '');
+      setOnlyFlagged(false);
     }
   }, [isOpen, student]);
 
   if (!isOpen || !student) return null;
 
   // Calculate live preview totals
-  const liveTotals = calculateStudentTotals(
+  const computedTotals = calculateStudentTotals(
     student.studentId,
     student.nisn,
     student.studentName,
@@ -48,6 +50,15 @@ export const StudentOverrideDrawer: React.FC<StudentOverrideDrawerProps> = ({
     weightingScheme,
     questions
   );
+  const liveTotals: StudentGradedResult = {
+    ...computedTotals,
+    tabSwitchCount: student.tabSwitchCount,
+    studentClass: student.studentClass,
+    attendanceNumber: student.attendanceNumber,
+  };
+
+  const flaggedQuestions = questions.filter((q) => localScores[q.id]?.needsReview);
+  const displayedQuestions = onlyFlagged && flaggedQuestions.length > 0 ? flaggedQuestions : questions;
 
   const handleScoreChange = (qId: string, newScore: number) => {
     const current = localScores[qId];
@@ -64,9 +75,23 @@ export const StudentOverrideDrawer: React.FC<StudentOverrideDrawerProps> = ({
         score: clamped,
         partialRatio: Math.round((clamped / safeMax) * 100) / 100,
         isCorrect: clamped >= safeMax * 0.7,
+        needsReview: false,
         isOverridden: wasOverridden,
         originalScore: current.originalScore ?? current.score,
         overrideReason: current.overrideReason || 'Penyesuaian manual oleh Guru Mata Pelajaran',
+      },
+    });
+  };
+
+  const handleDismissReviewFlag = (qId: string) => {
+    const current = localScores[qId];
+    if (!current) return;
+    setLocalScores({
+      ...localScores,
+      [qId]: {
+        ...current,
+        needsReview: false,
+        reviewReason: undefined,
       },
     });
   };
@@ -119,9 +144,30 @@ export const StudentOverrideDrawer: React.FC<StudentOverrideDrawerProps> = ({
               </h2>
               <span className="text-slate-300">·</span>
               <span className="text-[11px] sm:text-xs text-blue-700 font-bold">{student.studentName}</span>
+              {(student.tabSwitchCount ?? 0) > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-800 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded"
+                  title="Siswa terdeteksi meninggalkan halaman/tab ujian saat mengerjakan"
+                >
+                  <ShieldAlert className="w-3 h-3 text-rose-600" />
+                  <span>Pindah tab: {student.tabSwitchCount}x</span>
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 text-[10px] sm:text-xs text-slate-500 mt-0.5 flex-wrap">
               <span>NISN: <strong className="font-mono text-slate-700">{student.nisn}</strong></span>
+              {student.studentClass && (
+                <>
+                  <span>·</span>
+                  <span>Kelas: <strong className="text-slate-700">{student.studentClass}</strong></span>
+                </>
+              )}
+              {student.attendanceNumber && (
+                <>
+                  <span>·</span>
+                  <span>Absen: <strong className="font-mono text-slate-700">{student.attendanceNumber}</strong></span>
+                </>
+              )}
               <span>·</span>
               <span>
                 Nilai Baru: <strong className={`font-mono font-bold ${liveTotals.percentageScore >= kkm ? 'text-emerald-700' : 'text-rose-700'}`}>{liveTotals.percentageScore}</strong>
@@ -141,6 +187,33 @@ export const StudentOverrideDrawer: React.FC<StudentOverrideDrawerProps> = ({
 
         {/* Drawer Content */}
         <div className="p-3 sm:p-6 overflow-y-auto space-y-3 sm:space-y-4 flex-1">
+          {flaggedQuestions.length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 bg-orange-50 border border-orange-300 rounded-xl text-xs text-orange-950">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold">
+                    {flaggedQuestions.length} Butir Soal Ditandai Perlu Tinjauan OCR
+                  </div>
+                  <div className="text-[11px] text-orange-800">
+                    Soal #{flaggedQuestions.map((q) => q.number).join(', #')} terdeteksi buram, kosong, atau memiliki coretan ralat.
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOnlyFlagged((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border shrink-0 transition-colors ${
+                  onlyFlagged
+                    ? 'bg-orange-600 text-white border-orange-700'
+                    : 'bg-white text-orange-800 border-orange-300 hover:bg-orange-100'
+                }`}
+              >
+                {onlyFlagged ? 'Tampilkan Semua Soal' : `Filter Hanya Perlu Cek (${flaggedQuestions.length})`}
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center gap-2 p-2 sm:p-3 bg-blue-50 border border-blue-200 rounded-lg text-[10px] sm:text-xs text-blue-900">
             <Sparkles className="w-3.5 h-3.5 text-blue-700 shrink-0" />
             <span>
@@ -150,7 +223,7 @@ export const StudentOverrideDrawer: React.FC<StudentOverrideDrawerProps> = ({
 
           {/* Question List */}
           <div className="space-y-4">
-            {questions.map((q) => {
+            {displayedQuestions.map((q) => {
               const detail = localScores[q.id];
               if (!detail) return null;
 
@@ -158,14 +231,16 @@ export const StudentOverrideDrawer: React.FC<StudentOverrideDrawerProps> = ({
                 <div
                   key={q.id}
                   className={`p-4 rounded-xl border transition-colors ${
-                    detail.isOverridden
+                    detail.needsReview
+                      ? 'border-orange-400 bg-orange-50/30'
+                      : detail.isOverridden
                       ? 'border-amber-300 bg-amber-50/20'
                       : 'border-slate-200 bg-white'
                   }`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-2">
                     <div className="space-y-1 flex-1">
-                      <div className="flex items-center gap-2 text-xs">
+                      <div className="flex items-center gap-2 text-xs flex-wrap">
                         <span className="font-mono font-bold text-slate-900">Soal #{q.number}</span>
                         <span className="text-slate-300">·</span>
                         <span className="font-medium text-slate-500 uppercase text-[10px]">
@@ -173,8 +248,14 @@ export const StudentOverrideDrawer: React.FC<StudentOverrideDrawerProps> = ({
                         </span>
                         <span className="text-slate-300">·</span>
                         <span className="text-slate-500 font-mono">Bobot: {detail.maxScore} poin</span>
+                        {detail.needsReview && (
+                          <span className="inline-flex items-center gap-1 text-[10px] text-orange-900 bg-orange-100 border border-orange-300 px-1.5 py-0.5 rounded font-bold">
+                            <AlertTriangle className="w-3 h-3 text-orange-600" />
+                            <span>Perlu Cek OCR</span>
+                          </span>
+                        )}
                         {detail.isOverridden && (
-                          <span className="text-[10px] text-amber-800 bg-amber-100 px-1.5 py-0.2 rounded font-mono font-bold">
+                          <span className="text-[10px] text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded font-mono font-bold">
                             Telah Di-override
                           </span>
                         )}
@@ -216,6 +297,26 @@ export const StudentOverrideDrawer: React.FC<StudentOverrideDrawerProps> = ({
                       )}
                     </div>
                   </div>
+
+                  {/* OCR Needs Review Alert */}
+                  {detail.needsReview && (
+                    <div className="mb-2.5 p-2.5 bg-orange-100/70 border border-orange-300 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                      <div className="flex items-start gap-1.5 text-orange-950">
+                        <AlertTriangle className="w-3.5 h-3.5 text-orange-700 shrink-0 mt-0.5" />
+                        <span>
+                          <strong>Catatan Pindai OCR:</strong> {detail.reviewReason || 'Jawaban buram, kosong, atau memiliki coretan ralat.'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDismissReviewFlag(q.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-md text-[11px] font-bold shrink-0"
+                      >
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                        <span>Konfirmasi Sudah Dicek</span>
+                      </button>
+                    </div>
+                  )}
 
                   {/* Student Answer vs Key */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 my-2 text-xs">

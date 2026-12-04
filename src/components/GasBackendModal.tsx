@@ -3,6 +3,7 @@ import {
   GAS_SCRIPT_TEMPLATE,
   testGasConnection,
   pullStudentsFromGas,
+  pullOnlineAnswersFromGas,
   pushResultsToGas,
   saveGasConfig,
 } from '../services/gasService';
@@ -29,6 +30,7 @@ import {
   HelpCircle,
   ShieldCheck,
   Zap,
+  Globe,
 } from 'lucide-react';
 
 interface GasBackendModalProps {
@@ -42,6 +44,7 @@ interface GasBackendModalProps {
   setSubmissions: (submissions: StudentSubmission[]) => void;
   gradedResults: StudentGradedResult[];
   onShowToast: (type: 'success' | 'error', message: string) => void;
+  onImportAndGradeOnline?: (students: StudentSubmission[]) => Promise<void> | void;
 }
 
 export const GasBackendModal: React.FC<GasBackendModalProps> = ({
@@ -55,6 +58,7 @@ export const GasBackendModal: React.FC<GasBackendModalProps> = ({
   setSubmissions,
   gradedResults,
   onShowToast,
+  onImportAndGradeOnline,
 }) => {
   const [activeTab, setActiveTab] = useState<'config' | 'code' | 'guide'>('config');
   const [urlInput, setUrlInput] = useState(gasConfig.webAppUrl || '');
@@ -155,6 +159,42 @@ export const GasBackendModal: React.FC<GasBackendModalProps> = ({
       onShowToast('success', `Berhasil menarik ${res.students.length} siswa dari Google Spreadsheet!`);
     } else {
       onShowToast('error', res.message || 'Gagal menarik data siswa');
+    }
+  };
+
+  // Handle Pull Online Submissions from Sheet 'Jawaban_Online'
+  const handlePullOnlineAnswers = async () => {
+    if (!gasConfig.webAppUrl) {
+      onShowToast('error', 'Hubungkan URL GAS terlebih dahulu');
+      return;
+    }
+
+    setSyncing(true);
+    const res = await pullOnlineAnswersFromGas(gasConfig.webAppUrl, undefined, questions);
+    setSyncing(false);
+
+    if (res.success && res.students) {
+      const updatedConfig: GasConfig = {
+        ...gasConfig,
+        lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+      };
+      setGasConfig(updatedConfig);
+      saveGasConfig(updatedConfig);
+
+      if (res.students.length === 0) {
+        onShowToast('error', 'Sheet "Jawaban_Online" belum memiliki jawaban siswa.');
+        return;
+      }
+
+      if (onImportAndGradeOnline) {
+        await onImportAndGradeOnline(res.students);
+        onClose();
+      } else {
+        setSubmissions(res.students);
+        onShowToast('success', `Berhasil menarik ${res.students.length} jawaban online dari Spreadsheet!`);
+      }
+    } else {
+      onShowToast('error', res.message || 'Gagal menarik jawaban online dari Spreadsheet');
     }
   };
 
@@ -395,14 +435,14 @@ export const GasBackendModal: React.FC<GasBackendModalProps> = ({
                 <span className="text-xs font-bold text-slate-900 block">
                   Aksi Sinkronisasi Data Spreadsheet:
                 </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {/* Pull Students Button */}
                   <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-2">
                     <div className="flex items-center gap-2">
                       <Download className="w-4 h-4 text-blue-600 shrink-0" />
                       <div>
-                        <div className="text-xs font-bold text-slate-900">Tarik Data Siswa dari Sheet</div>
-                        <div className="text-[10px] text-slate-500">Membaca sheet &quot;Data_Siswa&quot;</div>
+                        <div className="text-xs font-bold text-slate-900">Tarik Data Siswa</div>
+                        <div className="text-[10px] text-slate-500">Sheet &quot;Data_Siswa&quot;</div>
                       </div>
                     </div>
                     <button
@@ -412,7 +452,27 @@ export const GasBackendModal: React.FC<GasBackendModalProps> = ({
                       className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-bold rounded-lg border border-blue-200 transition-colors disabled:opacity-40"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>{syncing ? 'Memproses...' : 'Tarik Data Siswa'}</span>
+                      <span>{syncing ? 'Memproses...' : 'Tarik Data_Siswa'}</span>
+                    </button>
+                  </div>
+
+                  {/* Pull Online Answers Button */}
+                  <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-2">
+                    <div className="flex items-center gap-2">
+                      <Globe className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">Tarik Jawaban Online</div>
+                        <div className="text-[10px] text-slate-500">Sheet &quot;Jawaban_Online&quot;</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handlePullOnlineAnswers}
+                      disabled={!gasConfig.isConnected || syncing}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold rounded-lg border border-indigo-200 transition-colors disabled:opacity-40"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{syncing ? 'Menarik...' : 'Tarik & Koreksi'}</span>
                     </button>
                   </div>
 
@@ -421,8 +481,8 @@ export const GasBackendModal: React.FC<GasBackendModalProps> = ({
                     <div className="flex items-center gap-2">
                       <Upload className="w-4 h-4 text-emerald-600 shrink-0" />
                       <div>
-                        <div className="text-xs font-bold text-slate-900">Simpan Hasil Nilai ke Sheet</div>
-                        <div className="text-[10px] text-slate-500">Tulis ke sheet &quot;Rekap_Nilai&quot;</div>
+                        <div className="text-xs font-bold text-slate-900">Simpan Rekap Nilai</div>
+                        <div className="text-[10px] text-slate-500">Sheet &quot;Rekap_Nilai&quot;</div>
                       </div>
                     </div>
                     <button
@@ -432,7 +492,7 @@ export const GasBackendModal: React.FC<GasBackendModalProps> = ({
                       className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-lg border border-emerald-200 transition-colors disabled:opacity-40"
                     >
                       <Upload className="w-3.5 h-3.5" />
-                      <span>{syncing ? 'Mengunggah...' : `Simpan Rekap Nilai (${gradedResults.length})`}</span>
+                      <span>{syncing ? 'Mengunggah...' : `Simpan (${gradedResults.length})`}</span>
                     </button>
                   </div>
                 </div>
@@ -470,6 +530,13 @@ export const GasBackendModal: React.FC<GasBackendModalProps> = ({
                     </>
                   )}
                 </button>
+              </div>
+
+              {/* Info Pembaruan Ujian Online */}
+              <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-[11px] text-indigo-950">
+                <strong>Catatan Pembaruan:</strong> Skrip ini sudah mendukung sheet{' '}
+                <code>Ujian_Aktif</code> dan <code>Jawaban_Online</code> untuk fitur Lembar Jawaban Digital Siswa. Jika sudah pernah memasang sebelumnya, salin ulang skrip lalu klik{' '}
+                <strong>Terapkan &gt; Kelola penerapan &gt; Edit &gt; Versi baru</strong> di Apps Script.
               </div>
 
               {/* Code Box */}

@@ -186,24 +186,24 @@ export const AnswerSheetTemplateModal: React.FC<AnswerSheetTemplateModalProps> =
             id="ljk-sheet-paper"
             className="bg-white text-slate-950 mx-auto w-[720px] max-w-full min-w-[660px] sm:min-w-0 print:w-full print:max-w-[196mm] p-2.5 sm:p-3.5 shadow-lg border border-slate-300 print:border-none print:shadow-none print:p-1 text-[10px] leading-tight"
           >
-            {/* OUTER OMR BORDER WITH INSIDE CORNER REGISTRATION MARKS */}
-            <div className="relative border-[1.5px] border-blue-950 p-2 sm:p-2.5 bg-white">
-              {/* 4 Corner OMR Registration Marks (Inside margin so never clipped) */}
-              <svg viewBox="0 0 12 12" className="w-2.5 h-2.5 absolute top-1 left-1" aria-hidden="true">
-                <rect width="12" height="12" fill="#000000" />
+            {/* OUTER OMR BORDER WITH 4 FIDUCIAL CORNER MARKERS */}
+            <div className="relative border-[1.5px] border-blue-950 px-3 pt-4 pb-2.5 bg-white">
+              {/* 4 Corner Black Fiducial Markers (Inside outer border with clean quiet zone) */}
+              <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 absolute top-1.5 left-1.5" aria-hidden="true">
+                <rect width="16" height="16" fill="#000000" />
               </svg>
-              <svg viewBox="0 0 12 12" className="w-2.5 h-2.5 absolute top-1 right-1" aria-hidden="true">
-                <rect width="12" height="12" fill="#000000" />
+              <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 absolute top-1.5 right-1.5" aria-hidden="true">
+                <rect width="16" height="16" fill="#000000" />
               </svg>
-              <svg viewBox="0 0 12 12" className="w-2.5 h-2.5 absolute bottom-1 left-1" aria-hidden="true">
-                <rect width="12" height="12" fill="#000000" />
+              <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 absolute bottom-1.5 left-1.5" aria-hidden="true">
+                <rect width="16" height="16" fill="#000000" />
               </svg>
-              <svg viewBox="0 0 12 12" className="w-2.5 h-2.5 absolute bottom-1 right-1" aria-hidden="true">
-                <rect width="12" height="12" fill="#000000" />
+              <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 absolute bottom-1.5 right-1.5" aria-hidden="true">
+                <rect width="16" height="16" fill="#000000" />
               </svg>
 
               {/* TOP SECTION: KOP + CONTOH CARA MENGHITAMKAN + PETUNJUK PENGISIAN */}
-              <div className="grid grid-cols-12 gap-2 pt-1.5">
+              <div className="grid grid-cols-12 gap-2 pt-0.5">
                 {/* LEFT PANEL (7 cols): KOP + JUDUL BAR + CONTOH */}
                 <div className="col-span-7 flex flex-col border border-blue-900">
                   {/* Kop Sekolah */}

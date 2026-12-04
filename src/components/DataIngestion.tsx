@@ -1,6 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { StudentSubmission, QuestionItem, SchoolAssessmentMeta, GasConfig } from '../types/grader';
-import { parseRawOcrSubmission } from '../services/ocrCleaner';
+import {
+  parseRawOcrSubmission,
+  normalizeOcrExtraction,
+  computePgOmrLayoutParams,
+  mergeOmrIntoExtraction,
+} from '../services/ocrCleaner';
+import { openPdfForScanning } from '../services/pdfScanner';
 import { SAMPLE_STUDENTS, DEFAULT_SCHOOL_META } from '../data/sampleAssessment';
 import { AnswerSheetTemplateModal } from './AnswerSheetTemplateModal';
 import {
@@ -21,7 +27,25 @@ import {
   Printer,
   Camera,
   Cloud,
+  FileText,
+  StopCircle,
+  AlertCircle,
+  Crosshair,
+  Globe,
+  KeyRound,
+  RefreshCw,
+  ExternalLink,
+  ShieldAlert,
+  Link2,
 } from 'lucide-react';
+import {
+  generateExamToken,
+  loadOnlineExamConfig,
+  saveOnlineExamConfig,
+  buildOnlineExamPayload,
+  publishOnlineExamToGas,
+  pullOnlineAnswersFromGas,
+} from '../services/gasService';
 import { CameraOcrScanner } from './CameraOcrScanner';
 import { ErrorBoundary } from './ErrorBoundary';
 
@@ -29,11 +53,12 @@ interface DataIngestionProps {
   meta?: SchoolAssessmentMeta;
   questions: QuestionItem[];
   submissions: StudentSubmission[];
-  onChange: (updated: StudentSubmission[]) => void;
+  onChange: React.Dispatch<React.SetStateAction<StudentSubmission[]>>;
   gasConfig?: GasConfig;
   onOpenGasModal?: () => void;
   onPullFromGas?: () => void;
   isPullingGas?: boolean;
+  onImportAndGradeOnline?: (students: StudentSubmission[]) => Promise<void> | void;
 }
 
 export const DataIngestion: React.FC<DataIngestionProps> = ({
@@ -45,11 +70,29 @@ export const DataIngestion: React.FC<DataIngestionProps> = ({
   onOpenGasModal,
   onPullFromGas,
   isPullingGas,
+  onImportAndGradeOnline,
 }) => {
-  const [activeImportMode, setActiveImportMode] = useState<'table' | 'paste' | 'csv' | 'ocr' | 'camera'>('table');
+  const [activeImportMode, setActiveImportMode] = useState<
+    'table' | 'paste' | 'csv' | 'ocr' | 'camera' | 'online'
+  >('table');
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [showAnswerSheetModal, setShowAnswerSheetModal] = useState(false);
   const [copiedClipboard, setCopiedClipboard] = useState(false);
+
+  // Online Exam (Via Link) State
+  const initialOnlineCfg = loadOnlineExamConfig(meta?.subject);
+  const [onlineExamId, setOnlineExamId] = useState<string>(initialOnlineCfg.examId);
+  const [onlineToken, setOnlineToken] = useState<string>(initialOnlineCfg.token);
+  const [lastPublishedAt, setLastPublishedAt] = useState<string | undefined>(
+    initialOnlineCfg.lastPublishedAt
+  );
+  const [isPublishingOnline, setIsPublishingOnline] = useState(false);
+  const [isPullingOnline, setIsPullingOnline] = useState(false);
+  const [copiedStudentLink, setCopiedStudentLink] = useState(false);
+  const [onlineNotice, setOnlineNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   // Paste direct from Excel State
   const [excelPasteText, setExcelPasteText] = useState('');
@@ -81,6 +124,30 @@ NISN: 0081234511
 
   // CSV file raw text state
   const [csvText, setCsvText] = useState('');
+
+  // Direct PDF Batch Scan State (in Tab 4 OCR)
+  const [usePrecisionOmrPdf, setUsePrecisionOmrPdf] = useState(true);
+  const pdfCancelRef = useRef(false);
+  const submissionsCountRef = useRef(submissions.length);
+  useEffect(() => {
+    submissionsCountRef.current = submissions.length;
+  }, [submissions.length]);
+
+  const [pdfScanState, setPdfScanState] = useState<{
+    fileName: string;
+    currentPage: number;
+    totalPages: number;
+    savedCount: number;
+    failedPages: { page: number; reason: string }[];
+    isRunning: boolean;
+    error: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      pdfCancelRef.current = true;
+    };
+  }, []);
 
   // 1. Process Direct Paste from Excel / Google Sheets
   const handleProcessExcelPaste = () => {
@@ -262,12 +329,174 @@ NISN: 0081234511
         nisn: p.nisn,
         name: p.studentName,
         answers: p.cleanedAnswers,
+        needsReviewMap: p.needsReviewMap,
       };
     });
 
     setOcrCleanedNotes(notes.length > 0 ? notes : ['Normalisasi OCR berhasil tanpa kendala.']);
     onChange([...submissions, ...newSubmissions]);
     setActiveImportMode('table');
+  };
+
+  // 3.5 Direct Sequential Multi-Page PDF Scanner (Scale 2.5-3.0 + omrDetector.ts + Safe Gemini Fallback)
+  const handleDirectPdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    pdfCancelRef.current = false;
+    let session: Awaited<ReturnType<typeof openPdfForScanning>> | null = null;
+
+    try {
+      session = await openPdfForScanning(file);
+      const totalPages = session.numPages;
+
+      if (totalPages === 0) {
+        setPdfScanState({
+          fileName: file.name,
+          currentPage: 0,
+          totalPages: 0,
+          savedCount: 0,
+          failedPages: [],
+          isRunning: false,
+          error: 'File PDF kosong atau tidak memiliki halaman.',
+        });
+        return;
+      }
+
+      const omrLayout = computePgOmrLayoutParams(questions);
+      const buildSchema = (items: QuestionItem[]) =>
+        items.map((q) => ({
+          number: q.number,
+          type: q.type,
+          bsCount: q.type === 'bs' ? q.bsStatements?.length || 2 : undefined,
+          optionCount:
+            q.type === 'pg' || q.type === 'pgk'
+              ? q.type === 'pgk'
+                ? q.pgkOptions?.length || 4
+                : q.options?.length || 4
+              : undefined,
+        }));
+
+      setPdfScanState({
+        fileName: file.name,
+        currentPage: 1,
+        totalPages,
+        savedCount: 0,
+        failedPages: [],
+        isRunning: true,
+        error: null,
+      });
+
+      let saved = 0;
+      const failed: { page: number; reason: string }[] = [];
+
+      for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+        if (pdfCancelRef.current) break;
+
+        setPdfScanState({
+          fileName: file.name,
+          currentPage: pageNum,
+          totalPages,
+          savedCount: saved,
+          failedPages: [...failed],
+          isRunning: true,
+          error: null,
+        });
+
+        try {
+          const { prep, omrResult, omrFallbackReason } =
+            await session.renderAndPreprocessWithOmr(pageNum, {
+              preprocessOptions: {
+                maxDim: 2048,
+                autoCropCorners: true,
+                enhanceContrast: true,
+                jpegQuality: 0.90,
+              },
+              enableOmr: usePrecisionOmrPdf,
+              totalPgQuestions: omrLayout.totalBubbleSlotsForPg,
+              optionsCount: omrLayout.optionsCount,
+            });
+
+          const omrHandledPg = Boolean(omrResult);
+          const targetQuestionsForAi = omrHandledPg ? omrLayout.nonPgQuestions : questions;
+
+          const res = await fetch('/api/grader/scan-camera-image', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              imageBase64: prep.dataUrl,
+              expectedQuestionCount: questions.length || 30,
+              sourceType: 'pdf',
+              omrHandledPg,
+              questionSchemaList: buildSchema(targetQuestionsForAi),
+            }),
+          });
+
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || !data.success) {
+            throw new Error(
+              data?.message || `Server OCR merespons HTTP ${res.status}`
+            );
+          }
+
+          submissionsCountRef.current += 1;
+          const geminiNormalized = normalizeOcrExtraction(
+            data,
+            targetQuestionsForAi,
+            submissionsCountRef.current
+          );
+
+          const finalExtraction = omrHandledPg
+            ? mergeOmrIntoExtraction(
+                geminiNormalized,
+                omrResult,
+                omrLayout,
+                omrFallbackReason
+              )
+            : geminiNormalized;
+
+          const newSub: StudentSubmission = {
+            id: `pdf_std_${Date.now()}_p${pageNum}`,
+            nisn: finalExtraction.nisn,
+            name: finalExtraction.studentName,
+            answers: finalExtraction.answers,
+            needsReviewMap: finalExtraction.needsReviewMap,
+          };
+
+          onChange((prev) => [...prev, newSub]);
+          saved += 1;
+        } catch (pageErr: unknown) {
+          const reason = pageErr instanceof Error ? pageErr.message : String(pageErr);
+          failed.push({ page: pageNum, reason });
+        }
+      }
+
+      setPdfScanState({
+        fileName: file.name,
+        currentPage: totalPages,
+        totalPages,
+        savedCount: saved,
+        failedPages: failed,
+        isRunning: false,
+        error: null,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setPdfScanState({
+        fileName: file.name,
+        currentPage: 0,
+        totalPages: 0,
+        savedCount: 0,
+        failedPages: [],
+        isRunning: false,
+        error: `Gagal memproses PDF: ${msg}`,
+      });
+    } finally {
+      if (session) {
+        await session.destroy().catch(() => {});
+      }
+    }
   };
 
   // Download Template with Semicolon (;) - Indonesian Excel Format so each item gets its OWN column A, B, C, D...
@@ -412,6 +641,145 @@ NISN: 0081234511
 
   const handleRemoveStudent = (id: string) => {
     onChange(submissions.filter(s => s.id !== id));
+  };
+
+  // Online Exam Helpers
+  const buildStudentShareLink = (targetExamId: string): string => {
+    const base = `${window.location.origin}${window.location.pathname}`;
+    const params = new URLSearchParams({
+      mode: 'student',
+      examId: targetExamId.trim() || 'UJIAN-AKTIF',
+    });
+    if (gasConfig?.webAppUrl?.trim()) {
+      params.set('gas', gasConfig.webAppUrl.trim());
+    }
+    return `${base}?${params.toString()}`;
+  };
+
+  const copyTextSafe = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleRegenerateToken = () => {
+    const newToken = generateExamToken();
+    setOnlineToken(newToken);
+    saveOnlineExamConfig({
+      examId: onlineExamId.trim() || 'UJIAN-AKTIF',
+      token: newToken,
+      lastPublishedAt,
+    });
+    setOnlineNotice({
+      type: 'success',
+      message: `Token baru "${newToken}" dibuat. Klik "Publikasikan Soal & Salin Link Siswa" agar token terbaru aktif untuk siswa.`,
+    });
+  };
+
+  const handlePublishAndCopyLink = async () => {
+    setOnlineNotice(null);
+    if (questions.length === 0) {
+      setOnlineNotice({
+        type: 'error',
+        message: 'Belum ada butir soal. Tambahkan soal di tab Perangkat Soal terlebih dahulu.',
+      });
+      return;
+    }
+
+    const cleanExamId = onlineExamId.trim() || 'UJIAN-AKTIF';
+    const cleanToken = onlineToken.trim().toUpperCase() || generateExamToken();
+    setOnlineExamId(cleanExamId);
+    setOnlineToken(cleanToken);
+
+    setIsPublishingOnline(true);
+    const payload = buildOnlineExamPayload(
+      meta || DEFAULT_SCHOOL_META,
+      questions,
+      cleanExamId,
+      cleanToken
+    );
+    const res = await publishOnlineExamToGas(gasConfig?.webAppUrl, payload);
+    setIsPublishingOnline(false);
+
+    if (!res.success) {
+      setOnlineNotice({
+        type: 'error',
+        message: res.message || 'Gagal mempublikasikan soal ke Google Sheets.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    setLastPublishedAt(nowIso);
+    saveOnlineExamConfig({
+      examId: cleanExamId,
+      token: cleanToken,
+      lastPublishedAt: nowIso,
+    });
+
+    const shareUrl = buildStudentShareLink(cleanExamId);
+    const copied = await copyTextSafe(shareUrl);
+    if (copied) {
+      setCopiedStudentLink(true);
+      setTimeout(() => setCopiedStudentLink(false), 3500);
+    }
+
+    setOnlineNotice({
+      type: 'success',
+      message: `${res.message} ${copied ? 'Link ujian siswa telah disalin ke clipboard!' : 'Silakan salin link siswa di bawah.'}`,
+    });
+  };
+
+  const handlePullOnlineAnswers = async () => {
+    setOnlineNotice(null);
+    setIsPullingOnline(true);
+    const res = await pullOnlineAnswersFromGas(
+      gasConfig?.webAppUrl,
+      onlineExamId.trim() || undefined,
+      questions
+    );
+    setIsPullingOnline(false);
+
+    if (!res.success || !res.students) {
+      setOnlineNotice({
+        type: 'error',
+        message: res.message || 'Gagal menarik jawaban ujian online.',
+      });
+      return;
+    }
+
+    if (res.students.length === 0) {
+      setOnlineNotice({
+        type: 'error',
+        message: `Belum ada jawaban masuk untuk ID Ujian "${onlineExamId}".`,
+      });
+      return;
+    }
+
+    if (onImportAndGradeOnline) {
+      await onImportAndGradeOnline(res.students);
+    } else {
+      onChange((prev) => [...prev, ...res.students!]);
+      setActiveImportMode('table');
+    }
+    setOnlineNotice({
+      type: 'success',
+      message: res.message,
+    });
   };
 
   return (
@@ -607,7 +975,244 @@ NISN: 0081234511
             <Camera className={`w-3.5 h-3.5 shrink-0 ${activeImportMode === 'camera' ? 'text-white' : 'text-blue-600'}`} />
             <span>Kamera OCR</span>
           </button>
+
+          {/* OPSI UJIAN ONLINE (VIA LINK) */}
+          <button
+            type="button"
+            onClick={() => setActiveImportMode('online')}
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              activeImportMode === 'online'
+                ? 'bg-emerald-600 text-white shadow-xs font-bold'
+                : 'text-slate-600 hover:text-slate-900 font-medium'
+            }`}
+            title="Bagikan Link Lembar Jawaban Digital Siswa dengan Token & Deteksi Pindah Tab"
+          >
+            <Globe className={`w-3.5 h-3.5 shrink-0 ${activeImportMode === 'online' ? 'text-white' : 'text-emerald-600'}`} />
+            <span>Ujian Online (Via Link)</span>
+          </button>
         </div>
+
+        {/* TAB UJIAN ONLINE (VIA LINK) */}
+        {activeImportMode === 'online' && (
+          <div className="space-y-4">
+            <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <h3 className="text-xs sm:text-sm font-bold text-emerald-950">
+                    Mode Lembar Jawaban Digital Siswa (Via Link &amp; Token)
+                  </h3>
+                </div>
+                <p className="text-[11px] text-emerald-900 leading-relaxed">
+                  Siswa mengerjakan langsung dari HP/laptop lewat link khusus, wajib memasukkan <strong>Token Ujian</strong>, tanpa melihat kunci jawaban, serta dilengkapi deteksi perpindahan tab browser.
+                </p>
+              </div>
+              <div className="shrink-0">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+                    gasConfig?.isConnected
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                      : 'bg-amber-100 text-amber-800 border-amber-300'
+                  }`}
+                >
+                  <Cloud className="w-3 h-3" />
+                  <span>
+                    {gasConfig?.isConnected ? 'GAS Google Sheets Aktif' : 'Mode Lokal (Belum Hubung GAS)'}
+                  </span>
+                </span>
+              </div>
+            </div>
+
+            {!gasConfig?.isConnected && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span className="text-[11px]">
+                    Agar siswa dapat membuka link dari HP masing-masing dan jawaban tersimpan ke Google Sheets <code>Jawaban_Online</code>, hubungkan Google Apps Script (GAS) terlebih dahulu. Tanpa GAS, link hanya dapat diuji di browser yang sama.
+                  </span>
+                </div>
+                {onOpenGasModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenGasModal}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold shrink-0"
+                  >
+                    Hubungkan GAS
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Pengaturan ID Ujian & Token Ujian */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                <label className="block text-xs font-bold text-slate-800">
+                  Kode / ID Paket Ujian (ExamID)
+                </label>
+                <input
+                  type="text"
+                  value={onlineExamId}
+                  onChange={(e) => {
+                    const val = e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+                    setOnlineExamId(val);
+                    saveOnlineExamConfig({
+                      examId: val || 'UJIAN-AKTIF',
+                      token: onlineToken,
+                      lastPublishedAt,
+                    });
+                  }}
+                  placeholder="Contoh: IPAS-5B"
+                  className="w-full px-3 py-2 text-xs font-mono font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                />
+                <p className="text-[10px] text-slate-500">
+                  Digunakan untuk memisahkan sesi ujian di sheet <code>Ujian_Aktif</code> dan <code>Jawaban_Online</code>.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold text-slate-800">
+                    Token Ujian Aktif (6 Karakter)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleRegenerateToken}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 hover:text-blue-900"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Acak Token</span>
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <KeyRound className="w-4 h-4 text-emerald-700 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={onlineToken}
+                      onChange={(e) => {
+                        const clean = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+                        setOnlineToken(clean);
+                        saveOnlineExamConfig({
+                          examId: onlineExamId || 'UJIAN-AKTIF',
+                          token: clean,
+                          lastPublishedAt,
+                        });
+                      }}
+                      className="w-full pl-9 pr-3 py-2 text-sm font-mono font-black tracking-[0.25em] uppercase bg-white border border-emerald-300 rounded-lg text-emerald-950 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                    />
+                  </div>
+                </div>
+                <p className="text-[10px] text-slate-500">
+                  Bagikan token ini ke siswa sesaat sebelum ujian dimulai.
+                </p>
+              </div>
+            </div>
+
+            {/* Tombol Aksi Publikasi & Tarik Jawaban */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handlePublishAndCopyLink}
+                disabled={isPublishingOnline || questions.length === 0}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white text-xs font-bold rounded-xl shadow-xs transition-colors"
+              >
+                {copiedStudentLink ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
+                <span>
+                  {isPublishingOnline
+                    ? 'Mempublikasikan Soal...'
+                    : copiedStudentLink
+                    ? 'Soal Aktif & Link Tersalin!'
+                    : 'Publikasikan Soal & Salin Link Siswa'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePullOnlineAnswers}
+                disabled={isPullingOnline}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 text-white text-xs font-bold rounded-xl shadow-xs transition-colors"
+              >
+                <Download className="w-4 h-4" />
+                <span>
+                  {isPullingOnline
+                    ? 'Menarik Jawaban...'
+                    : 'Tarik Jawaban Online & Koreksi'}
+                </span>
+              </button>
+
+              <a
+                href={buildStudentShareLink(onlineExamId)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold border border-slate-300 rounded-xl transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Pratinjau Halaman Siswa</span>
+              </a>
+            </div>
+
+            {onlineNotice && (
+              <div
+                className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                  onlineNotice.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                    : 'bg-rose-50 border-rose-200 text-rose-900'
+                }`}
+              >
+                {onlineNotice.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                )}
+                <span>{onlineNotice.message}</span>
+              </div>
+            )}
+
+            {/* Kotak Link Siswa Siap Share */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-bold text-slate-800">Link Akses Siswa:</span>
+                {lastPublishedAt && (
+                  <span className="font-mono text-slate-500">
+                    Terakhir publikasi: {new Date(lastPublishedAt).toLocaleTimeString('id-ID')}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={buildStudentShareLink(onlineExamId)}
+                  className="flex-1 px-3 py-1.5 text-[11px] font-mono text-slate-700 bg-white border border-slate-300 rounded-lg"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await copyTextSafe(buildStudentShareLink(onlineExamId));
+                    if (ok) {
+                      setCopiedStudentLink(true);
+                      setTimeout(() => setCopiedStudentLink(false), 3000);
+                    }
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg inline-flex items-center gap-1 shrink-0"
+                >
+                  {copiedStudentLink ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Tersalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Salin</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* TAB 0: CAMERA / FOTO SCAN OCR (Hanya Aktif Saat Dipilih Guru) */}
         {activeImportMode === 'camera' && (
@@ -617,7 +1222,7 @@ NISN: 0081234511
           >
             <CameraOcrScanner
               questions={questions}
-              onAddSubmission={(newSub) => onChange([...submissions, newSub])}
+              onAddSubmission={(newSub) => onChange((prev) => [...prev, newSub])}
               onOpenTemplateModal={() => setShowAnswerSheetModal(true)}
               onSendToOcrText={(ocrTxt) => {
                 setOcrRawText((prev) => (prev.trim() ? `${prev}\n\n---\n${ocrTxt}` : ocrTxt));
@@ -962,6 +1567,32 @@ NISN: 0081234511
                 <span>Bersihkan &amp; Masukkan ke Kolom Tabel</span>
               </button>
 
+              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg cursor-pointer transition-colors shadow-2xs">
+                <FileText className="w-3.5 h-3.5" />
+                <span>Unggah PDF Hasil Scan (HD)</span>
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  onChange={handleDirectPdfUpload}
+                  disabled={Boolean(pdfScanState?.isRunning)}
+                  className="hidden"
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() => setUsePrecisionOmrPdf((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-[11px] font-bold rounded-lg border transition-colors ${
+                  usePrecisionOmrPdf
+                    ? 'bg-indigo-50 text-indigo-900 border-indigo-300'
+                    : 'bg-slate-50 text-slate-600 border-slate-200'
+                }`}
+                title="Deteksi piksel OMR lokal khusus Pilihan Ganda saat memindai PDF (otomatis fallback ke AI Vision bila 4 sudut gagal terdeteksi)"
+              >
+                <Crosshair className={`w-3.5 h-3.5 ${usePrecisionOmrPdf ? 'text-indigo-700' : 'text-slate-400'}`} />
+                <span>Mode OMR Presisi (Beta): {usePrecisionOmrPdf ? 'AKTIF' : 'MATI'}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setActiveImportMode('camera')}
@@ -971,6 +1602,82 @@ NISN: 0081234511
                 <span>Pindai via Kamera / Unggah Foto</span>
               </button>
             </div>
+
+            {/* Progress & Status Pemindaian PDF Per-Halaman */}
+            {pdfScanState && (
+              <div className="p-3.5 bg-indigo-50/80 border border-indigo-200 rounded-xl space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs font-bold text-indigo-950">
+                  <span className="truncate">
+                    {pdfScanState.isRunning
+                      ? `Memindai PDF Halaman ${pdfScanState.currentPage} dari ${pdfScanState.totalPages}: ${pdfScanState.fileName}`
+                      : `PDF Selesai: ${pdfScanState.fileName}`}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {pdfScanState.isRunning ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          pdfCancelRef.current = true;
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold rounded-md"
+                      >
+                        <StopCircle className="w-3 h-3" />
+                        <span>Hentikan</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setActiveImportMode('table')}
+                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-md"
+                      >
+                        Lihat Tabel ({submissions.length})
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {pdfScanState.totalPages > 0 && (
+                  <div className="w-full h-2 bg-indigo-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-indigo-600 transition-all duration-300"
+                      style={{
+                        width: `${Math.round(
+                          (pdfScanState.currentPage / Math.max(1, pdfScanState.totalPages)) * 100
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-indigo-900">
+                  <span>
+                    Tersimpan otomatis per halaman: <strong>{pdfScanState.savedCount} siswa</strong> (Resolusi HD + Penajaman Kontras LJK)
+                  </span>
+                  {pdfScanState.failedPages.length > 0 && (
+                    <span className="text-rose-700 font-semibold">
+                      Gagal: {pdfScanState.failedPages.length} halaman
+                    </span>
+                  )}
+                </div>
+
+                {pdfScanState.error && (
+                  <div className="flex items-start gap-1.5 text-xs text-rose-700 font-medium bg-white p-2 rounded-lg border border-rose-200">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{pdfScanState.error}</span>
+                  </div>
+                )}
+
+                {!pdfScanState.isRunning && pdfScanState.failedPages.length > 0 && (
+                  <div className="text-[10px] text-rose-700 bg-white p-2 rounded-lg border border-rose-200 space-y-0.5 max-h-24 overflow-y-auto">
+                    {pdfScanState.failedPages.map((fp) => (
+                      <div key={fp.page}>
+                        Hal. {fp.page}: {fp.reason}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

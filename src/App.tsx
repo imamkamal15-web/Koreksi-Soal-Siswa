@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   SchoolAssessmentMeta,
   QuestionItem,
@@ -12,7 +12,14 @@ import {
   ClassDiagnosticsSummary,
   GasConfig,
 } from './types/grader';
-import { DEFAULT_SCHOOL_META } from './data/sampleAssessment';
+import {
+  loadDraftMeta,
+  saveDraftMeta,
+  loadDraftQuestions,
+  saveDraftQuestions,
+  loadDraftSubmissions,
+  saveDraftSubmissions,
+} from './services/draftStorage';
 import { gradeStudentSubmission, generateClassDiagnostics } from './services/graderEngine';
 import {
   loadGasConfig,
@@ -31,20 +38,49 @@ import { DesktopSidebar } from './components/DesktopSidebar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { MobileProfileHeader } from './components/MobileProfileHeader';
 import { GasBackendModal } from './components/GasBackendModal';
+import { StudentDigitalSheet } from './components/StudentDigitalSheet';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AlertCircle, CheckCircle2, ArrowRight, Cloud } from 'lucide-react';
 
 export default function App() {
+  const isStudentMode =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('mode') === 'student';
+
+  if (isStudentMode) {
+    return (
+      <ErrorBoundary fallbackTitle="Lembar Jawaban Digital Mengalami Kendala">
+        <StudentDigitalSheet />
+      </ErrorBoundary>
+    );
+  }
+
+  return <TeacherDashboard />;
+}
+
+function TeacherDashboard() {
   // Navigation State
   const [activeTab, setActiveTab] = useState<'config' | 'import' | 'results' | 'diagnostics' | 'remedial' | 'print'>('config');
 
   // Device Mode State ('responsive' = auto adapt, 'desktop' = force LMS sidebar, 'mobile' = phone frame preview)
   const [deviceMode, setDeviceMode] = useState<'responsive' | 'desktop' | 'mobile'>('responsive');
 
-  // Assessment Config State (Defaults to blank/clean start as confirmed in Phase 1)
-  const [meta, setMeta] = useState<SchoolAssessmentMeta>(DEFAULT_SCHOOL_META);
-  const [questions, setQuestions] = useState<QuestionItem[]>([]);
-  const [submissions, setSubmissions] = useState<StudentSubmission[]>([]);
+  // Assessment Config State (Auto-hydrated from localStorage drafts)
+  const [meta, setMeta] = useState<SchoolAssessmentMeta>(loadDraftMeta);
+  const [questions, setQuestions] = useState<QuestionItem[]>(loadDraftQuestions);
+  const [submissions, setSubmissions] = useState<StudentSubmission[]>(loadDraftSubmissions);
+
+  useEffect(() => {
+    saveDraftMeta(meta);
+  }, [meta]);
+
+  useEffect(() => {
+    saveDraftQuestions(questions);
+  }, [questions]);
+
+  useEffect(() => {
+    saveDraftSubmissions(submissions);
+  }, [submissions]);
 
   // Engine Output State
   const [gradedResults, setGradedResults] = useState<StudentGradedResult[]>([]);
@@ -177,6 +213,61 @@ export default function App() {
     }
   };
 
+  // Pull Online Student Answers & Grade Automatically via graderEngine.ts
+  const handleImportAndGradeOnline = async (onlineStudents: StudentSubmission[]) => {
+    if (onlineStudents.length === 0) {
+      showToast('error', 'Belum ada jawaban siswa dari ujian online.');
+      return;
+    }
+
+    // Deduplicate by (examId + name + attendanceNumber/nisn) so repeated pulls update cleanly
+    const makeKey = (s: StudentSubmission) =>
+      `${(s.examId || '').trim().toUpperCase()}::${s.name.trim().toLowerCase()}::${(s.attendanceNumber || s.nisn || '').trim().toLowerCase()}`;
+
+    const mergedMap = new Map<string, StudentSubmission>();
+    submissions.forEach((s) => mergedMap.set(makeKey(s), s));
+    onlineStudents.forEach((s) => mergedMap.set(makeKey(s), s));
+    const mergedSubmissions = Array.from(mergedMap.values());
+
+    setSubmissions(mergedSubmissions);
+
+    if (questions.length === 0) {
+      showToast('error', 'Jawaban online masuk ke tabel, tetapi soal belum dikonfigurasi.');
+      setActiveTab('config');
+      return;
+    }
+
+    setIsGrading(true);
+    try {
+      const results: StudentGradedResult[] = [];
+      const BATCH_SIZE = 5;
+      for (let i = 0; i < mergedSubmissions.length; i += BATCH_SIZE) {
+        const chunk = mergedSubmissions.slice(i, i + BATCH_SIZE);
+        const chunkResults = await Promise.all(
+          chunk.map((sub) =>
+            gradeStudentSubmission(sub, questions, meta.kkm, meta.weightingScheme)
+          )
+        );
+        results.push(...chunkResults);
+      }
+
+      setGradedResults(results);
+      const diag = await generateClassDiagnostics(questions, results, meta.kkm);
+      setDiagnostics(diag);
+
+      setActiveTab('results');
+      showToast(
+        'success',
+        `Berhasil menarik ${onlineStudents.length} jawaban ujian online dan mengoreksi ${results.length} siswa!`
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast('error', `Gagal mengoreksi jawaban online: ${msg}`);
+    } finally {
+      setIsGrading(false);
+    }
+  };
+
   // Refresh Diagnostics
   const handleRefreshDiagnostics = async () => {
     if (gradedResults.length === 0) return;
@@ -234,6 +325,7 @@ export default function App() {
             onOpenGasModal={() => setIsGasModalOpen(true)}
             onPullFromGas={handlePullFromGas}
             isPullingGas={isPullingGas}
+            onImportAndGradeOnline={handleImportAndGradeOnline}
           />
 
           {/* Next Step Banner */}
@@ -554,6 +646,7 @@ export default function App() {
         setSubmissions={setSubmissions}
         gradedResults={gradedResults}
         onShowToast={showToast}
+        onImportAndGradeOnline={handleImportAndGradeOnline}
       />
     </div>
   );

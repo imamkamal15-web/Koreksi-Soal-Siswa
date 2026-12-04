@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { StudentGradedResult, QuestionItem, SchoolAssessmentMeta, GasConfig } from '../types/grader';
-import { Download, Edit3, CheckCircle2, AlertTriangle, Search, Filter, Cloud } from 'lucide-react';
+import { Download, Edit3, CheckCircle2, AlertTriangle, Search, Filter, Cloud, ShieldAlert } from 'lucide-react';
 
 interface GradingResultsViewProps {
   meta: SchoolAssessmentMeta;
@@ -283,19 +283,45 @@ export const GradingResultsView: React.FC<GradingResultsViewProps> = ({
                 });
 
                 const isOverridden = Object.values(student.questionScores).some(q => q.isOverridden);
+                const reviewCount = Object.values(student.questionScores).filter(q => q.needsReview).length;
 
                 return (
                   <tr key={student.studentId} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-3 px-4 text-center font-mono text-slate-400">{idx + 1}</td>
                     <td className="py-3 px-4">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-semibold text-slate-900">{student.studentName}</span>
                         {isOverridden && (
                           <span className="text-[10px] text-amber-800 bg-amber-50 px-1.5 py-0.2 rounded font-mono">
                             Override
                           </span>
                         )}
+                        {(student.tabSwitchCount ?? 0) > 0 && (
+                          <span
+                            className="inline-flex items-center gap-0.5 text-[10px] font-bold text-rose-800 bg-rose-50 border border-rose-200 px-1.5 py-0.2 rounded"
+                            title="Terdeteksi meninggalkan tab/jendela ujian saat pengerjaan online"
+                          >
+                            <ShieldAlert className="w-3 h-3 text-rose-600" />
+                            <span>Pindah tab: {student.tabSwitchCount}x</span>
+                          </span>
+                        )}
+                        {reviewCount > 0 && (
+                          <span
+                            className="inline-flex items-center gap-0.5 text-[10px] font-bold text-orange-800 bg-orange-50 border border-orange-200 px-1.5 py-0.2 rounded"
+                            title="Ada nomor soal yang ditandai OCR buram/kosong/ralat — klik Tinjau & Override untuk mengecek"
+                          >
+                            <AlertTriangle className="w-3 h-3 text-orange-600" />
+                            <span>Cek OCR ({reviewCount})</span>
+                          </span>
+                        )}
                       </div>
+                      {(student.studentClass || student.attendanceNumber) && (
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          {student.studentClass ? `Kelas ${student.studentClass}` : ''}
+                          {student.studentClass && student.attendanceNumber ? ' · ' : ''}
+                          {student.attendanceNumber ? `No. Absen ${student.attendanceNumber}` : ''}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 font-mono text-slate-500">{student.nisn}</td>
                     <td className="py-3 px-3 text-center font-mono text-slate-700 tabular-nums">

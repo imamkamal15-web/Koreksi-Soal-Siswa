@@ -5,9 +5,14 @@ import {
   QuestionItem,
   StudentSubmission,
   StudentGradedResult,
+  PublicQuestionItem,
+  OnlineExamPayload,
 } from '../types/grader';
 
 const GAS_CONFIG_STORAGE_KEY = 'smartgrader_gas_config';
+const ONLINE_EXAM_CONFIG_KEY = 'smartgrader_online_exam_config';
+const LOCAL_PUBLISHED_EXAMS_KEY = 'smartgrader_local_published_exams';
+const LOCAL_ONLINE_SUBMISSIONS_KEY = 'smartgrader_local_online_submissions';
 
 export const DEFAULT_GAS_CONFIG: GasConfig = {
   webAppUrl: '',
@@ -109,10 +114,19 @@ async function callGasDirect(
     return parseGasRawResponse(text, res.ok, res.status);
   } catch (postErr: any) {
     // For read-only actions, retry with GET query param if POST is blocked
-    if (action === 'PING' || action === 'GET_STUDENTS' || action === 'GET_QUESTIONS') {
+    if (
+      action === 'PING' ||
+      action === 'GET_STUDENTS' ||
+      action === 'GET_QUESTIONS' ||
+      action === 'GET_ONLINE_EXAM' ||
+      action === 'GET_ONLINE_ANSWERS'
+    ) {
       try {
         const sep = cleanUrl.includes('?') ? '&' : '?';
-        const getRes = await fetch(`${cleanUrl}${sep}action=${encodeURIComponent(action)}`, {
+        const params = new URLSearchParams({ action });
+        if (payload.examId) params.set('examId', String(payload.examId));
+        if (payload.token) params.set('token', String(payload.token));
+        const getRes = await fetch(`${cleanUrl}${sep}${params.toString()}`, {
           method: 'GET',
           redirect: 'follow',
         });
@@ -323,6 +337,443 @@ export async function pullQuestionsFromGas(webAppUrl: string): Promise<{
   };
 }
 
+// ============================================================================
+// MODE LEMBAR JAWABAN DIGITAL SISWA (VIA LINK + TOKEN + ANTI-CHEAT)
+// ============================================================================
+
+export interface TeacherOnlineExamConfig {
+  examId: string;
+  token: string;
+  lastPublishedAt?: string;
+}
+
+export function generateExamToken(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let result = '';
+  for (let i = 0; i < 6; i++) {
+    result += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return result;
+}
+
+export function generateDefaultExamId(subject?: string): string {
+  const cleanSubj = (subject || 'UJIAN')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '')
+    .slice(0, 6) || 'UJIAN';
+  const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
+  return `${cleanSubj}-${rand}`;
+}
+
+export function loadOnlineExamConfig(subject?: string): TeacherOnlineExamConfig {
+  try {
+    const raw = localStorage.getItem(ONLINE_EXAM_CONFIG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.examId && parsed.token) {
+        return {
+          examId: String(parsed.examId),
+          token: String(parsed.token).toUpperCase().slice(0, 6),
+          lastPublishedAt: parsed.lastPublishedAt,
+        };
+      }
+    }
+  } catch (err) {
+    console.error('Failed to load online exam config:', err);
+  }
+  const initial: TeacherOnlineExamConfig = {
+    examId: generateDefaultExamId(subject),
+    token: generateExamToken(),
+  };
+  saveOnlineExamConfig(initial);
+  return initial;
+}
+
+export function saveOnlineExamConfig(config: TeacherOnlineExamConfig): void {
+  try {
+    localStorage.setItem(ONLINE_EXAM_CONFIG_KEY, JSON.stringify(config));
+  } catch (err) {
+    console.error('Failed to save online exam config:', err);
+  }
+}
+
+/**
+ * Strip ALL answer keys, rubrics, formulas, and model answers before publishing to students
+ */
+export function sanitizeQuestionsForStudents(questions: QuestionItem[]): PublicQuestionItem[] {
+  return [...questions]
+    .sort((a, b) => a.number - b.number)
+    .map((q) => ({
+      id: q.id,
+      number: q.number,
+      type: q.type,
+      prompt: q.prompt,
+      weight: q.weight,
+      options: q.type === 'pg' ? q.options : undefined,
+      pgkOptions:
+        q.type === 'pgk'
+          ? (q.pgkOptions || []).map((opt) => ({
+              id: opt.id,
+              label: opt.label,
+            }))
+          : undefined,
+      bsStatements:
+        q.type === 'bs'
+          ? (q.bsStatements || []).map((st) => ({
+              id: st.id,
+              statement: st.statement,
+            }))
+          : undefined,
+      isMathEquivalent: q.isMathEquivalent,
+    }));
+}
+
+export function buildOnlineExamPayload(
+  meta: SchoolAssessmentMeta,
+  questions: QuestionItem[],
+  examId: string,
+  token: string
+): OnlineExamPayload {
+  return {
+    examId: examId.trim(),
+    token: token.trim().toUpperCase(),
+    title: `Asesmen ${meta.subject || 'Pembelajaran'} - ${meta.gradeClass || 'Kelas'}`,
+    subject: meta.subject || 'Mata Pelajaran',
+    gradeClass: meta.gradeClass || '-',
+    teacherName: meta.teacherName || 'Guru',
+    schoolName: meta.schoolName || 'Sekolah',
+    semester: meta.semester || '-',
+    academicYear: meta.academicYear || '-',
+    kkm: meta.kkm || 75,
+    publishedAt: new Date().toISOString(),
+    questions: sanitizeQuestionsForStudents(questions),
+  };
+}
+
+export function saveLocalPublishedExam(exam: OnlineExamPayload): void {
+  try {
+    const raw = localStorage.getItem(LOCAL_PUBLISHED_EXAMS_KEY);
+    const map: Record<string, OnlineExamPayload> = raw ? JSON.parse(raw) : {};
+    map[exam.examId] = exam;
+    map['__LATEST__'] = exam;
+    localStorage.setItem(LOCAL_PUBLISHED_EXAMS_KEY, JSON.stringify(map));
+  } catch (err) {
+    console.error('Failed to save local published exam:', err);
+  }
+}
+
+export function getLocalPublishedExamIfTokenValid(
+  examId: string,
+  token: string
+): { success: boolean; message: string; exam?: OnlineExamPayload } {
+  try {
+    const raw = localStorage.getItem(LOCAL_PUBLISHED_EXAMS_KEY);
+    if (!raw) {
+      return {
+        success: false,
+        message: 'Data ujian tidak ditemukan di perangkat ini. Pastikan link ujian menyertakan koneksi Google Sheets atau sudah dipublikasikan oleh guru.',
+      };
+    }
+    const map: Record<string, OnlineExamPayload> = JSON.parse(raw);
+    const target = (examId && map[examId]) || map['__LATEST__'];
+    if (!target) {
+      return {
+        success: false,
+        message: 'ID Ujian tidak ditemukan atau belum dipublikasikan.',
+      };
+    }
+    const cleanInput = token.trim().toUpperCase();
+    const cleanActual = String(target.token || '').trim().toUpperCase();
+    if (!cleanInput || cleanInput !== cleanActual) {
+      return {
+        success: false,
+        message: 'Token Ujian salah. Mohon periksa kembali 6 karakter token dari guru Anda.',
+      };
+    }
+    return {
+      success: true,
+      message: 'Token valid.',
+      exam: target,
+    };
+  } catch (err) {
+    console.error('Failed to validate local published exam:', err);
+    return {
+      success: false,
+      message: 'Gagal membaca data ujian lokal.',
+    };
+  }
+}
+
+function saveLocalOnlineSubmission(record: {
+  timestamp: string;
+  examId: string;
+  studentName: string;
+  studentClass: string;
+  attendanceNumber: string;
+  answers: Record<string, any>;
+  tabSwitchCount: number;
+}): void {
+  try {
+    const raw = localStorage.getItem(LOCAL_ONLINE_SUBMISSIONS_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    list.push(record);
+    localStorage.setItem(LOCAL_ONLINE_SUBMISSIONS_KEY, JSON.stringify(list));
+  } catch (err) {
+    console.error('Failed to save local online submission:', err);
+  }
+}
+
+function normalizeOnlineAnswers(
+  rawAns: any,
+  questions?: QuestionItem[]
+): Record<string, any> {
+  const parsed =
+    typeof rawAns === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(rawAns);
+          } catch {
+            return {};
+          }
+        })()
+      : rawAns && typeof rawAns === 'object'
+      ? rawAns
+      : {};
+
+  const normalized: Record<string, any> = {};
+  Object.entries(parsed).forEach(([k, v]) => {
+    normalized[k] = v;
+    const numMatch = k.match(/^q_?(\d+)$/i);
+    if (numMatch) {
+      normalized[numMatch[1]] = v;
+      normalized[`q_${numMatch[1]}`] = v;
+      normalized[`q${numMatch[1]}`] = v;
+    } else if (/^\d+$/.test(k)) {
+      normalized[k] = v;
+      normalized[`q_${k}`] = v;
+      normalized[`q${k}`] = v;
+    }
+  });
+
+  // Ensure exact match against current question.id
+  if (questions && questions.length > 0) {
+    questions.forEach((q) => {
+      if (normalized[q.id] === undefined) {
+        const alt =
+          normalized[String(q.number)] ??
+          normalized[`q_${q.number}`] ??
+          normalized[`q${q.number}`];
+        if (alt !== undefined) {
+          normalized[q.id] = alt;
+        }
+      }
+    });
+  }
+
+  return normalized;
+}
+
+export function getLocalOnlineSubmissions(
+  examId?: string,
+  questions?: QuestionItem[]
+): StudentSubmission[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_ONLINE_SUBMISSIONS_KEY);
+    if (!raw) return [];
+    const list: any[] = JSON.parse(raw);
+    const filtered = examId
+      ? list.filter((item) => !item.examId || item.examId === examId)
+      : list;
+    return filtered.map((item, idx) => ({
+      id: `online_local_${item.timestamp || idx}_${idx}`,
+      nisn: String(item.attendanceNumber || `ABS-${idx + 1}`),
+      name: String(item.studentName || `Siswa #${idx + 1}`),
+      studentClass: String(item.studentClass || ''),
+      attendanceNumber: String(item.attendanceNumber || ''),
+      examId: String(item.examId || ''),
+      submittedAt: String(item.timestamp || ''),
+      tabSwitchCount: Number(item.tabSwitchCount || 0),
+      answers: normalizeOnlineAnswers(item.answers, questions),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * (a) Publish active sanitized exam + Token Ujian to GAS sheet 'Ujian_Aktif'
+ */
+export async function publishOnlineExamToGas(
+  webAppUrl: string | undefined,
+  examPayload: OnlineExamPayload
+): Promise<GasSyncResponse> {
+  // Always keep local copy as immediate fallback
+  saveLocalPublishedExam(examPayload);
+
+  if (!webAppUrl || !webAppUrl.trim()) {
+    return {
+      success: true,
+      message: 'Paket ujian & token tersimpan di browser ini (Mode Lokal tanpa Google Sheets).',
+      data: { localOnly: true },
+    };
+  }
+
+  return await callGasApi(webAppUrl, 'PUBLISH_ONLINE_EXAM', {
+    exam: examPayload,
+  });
+}
+
+/**
+ * (b) Validate Token Ujian & fetch sanitized exam structure (NO answer keys)
+ */
+export async function validateAndFetchOnlineExam(
+  webAppUrl: string | undefined,
+  examId: string,
+  token: string
+): Promise<{
+  success: boolean;
+  message: string;
+  exam?: OnlineExamPayload;
+}> {
+  const cleanToken = token.trim().toUpperCase();
+  if (!cleanToken) {
+    return {
+      success: false,
+      message: 'Token Ujian wajib diisi.',
+    };
+  }
+
+  if (webAppUrl && webAppUrl.trim()) {
+    const res = await callGasApi(webAppUrl, 'GET_ONLINE_EXAM', {
+      examId: examId.trim(),
+      token: cleanToken,
+    });
+    if (!res.success) {
+      return {
+        success: false,
+        message: res.message || 'Token Ujian tidak valid.',
+      };
+    }
+    const exam = res.data?.exam as OnlineExamPayload | undefined;
+    if (!exam || !Array.isArray(exam.questions)) {
+      return {
+        success: false,
+        message: 'Struktur soal tidak valid dari server Google Sheets.',
+      };
+    }
+    return {
+      success: true,
+      message: res.message || 'Token terverifikasi.',
+      exam,
+    };
+  }
+
+  return getLocalPublishedExamIfTokenValid(examId, cleanToken);
+}
+
+/**
+ * (c) Submit student's online answers + tabSwitchCount to GAS sheet 'Jawaban_Online'
+ */
+export async function submitOnlineExamAnswer(
+  webAppUrl: string | undefined,
+  payload: {
+    examId: string;
+    token: string;
+    studentName: string;
+    studentClass: string;
+    attendanceNumber: string;
+    answers: Record<string, any>;
+    tabSwitchCount: number;
+  }
+): Promise<GasSyncResponse> {
+  const timestamp = new Date().toISOString();
+  const record = {
+    timestamp,
+    examId: payload.examId.trim(),
+    token: payload.token.trim().toUpperCase(),
+    studentName: payload.studentName.trim(),
+    studentClass: payload.studentClass.trim(),
+    attendanceNumber: payload.attendanceNumber.trim(),
+    answers: payload.answers,
+    tabSwitchCount: Math.max(0, Number(payload.tabSwitchCount || 0)),
+  };
+
+  if (webAppUrl && webAppUrl.trim()) {
+    const res = await callGasApi(webAppUrl, 'SUBMIT_ONLINE_ANSWER', record);
+    if (res.success) {
+      saveLocalOnlineSubmission(record);
+    }
+    return res;
+  }
+
+  saveLocalOnlineSubmission(record);
+  return {
+    success: true,
+    message: 'Jawaban tersimpan di penyimpanan lokal browser (Mode Demo Lokal).',
+    timestamp,
+  };
+}
+
+/**
+ * (d) Pull student submissions from GAS sheet 'Jawaban_Online'
+ */
+export async function pullOnlineAnswersFromGas(
+  webAppUrl: string | undefined,
+  examId?: string,
+  questions?: QuestionItem[]
+): Promise<{
+  success: boolean;
+  message: string;
+  students?: StudentSubmission[];
+}> {
+  if (!webAppUrl || !webAppUrl.trim()) {
+    const localSubs = getLocalOnlineSubmissions(examId, questions);
+    return {
+      success: true,
+      message: `Ditemukan ${localSubs.length} jawaban ujian online lokal.`,
+      students: localSubs,
+    };
+  }
+
+  const res = await callGasApi(
+    webAppUrl,
+    'GET_ONLINE_ANSWERS',
+    examId ? { examId: examId.trim() } : {}
+  );
+
+  if (!res.success) {
+    return {
+      success: false,
+      message: res.message || 'Gagal mengambil jawaban dari sheet Jawaban_Online.',
+    };
+  }
+
+  const rawList = res.data?.submissions || [];
+  const mapped: StudentSubmission[] = rawList.map((row: any, idx: number) => {
+    const absen = String(row.attendanceNumber || row.noAbsen || '').trim();
+    const kelas = String(row.studentClass || row.kelas || '').trim();
+    return {
+      id: row.id || `online_gas_${Date.now()}_${idx}`,
+      nisn: absen || `ABS-${idx + 1}`,
+      name: String(row.studentName || row.nama || `Siswa #${idx + 1}`).trim(),
+      studentClass: kelas,
+      attendanceNumber: absen,
+      examId: String(row.examId || ''),
+      submittedAt: String(row.timestamp || ''),
+      tabSwitchCount: Math.max(0, Number(row.tabSwitchCount ?? row.jumlahPindahTab ?? 0)),
+      answers: normalizeOnlineAnswers(row.answers ?? row.jsonJawaban, questions),
+    };
+  });
+
+  return {
+    success: true,
+    message:
+      res.message ||
+      `Berhasil menarik ${mapped.length} jawaban siswa dari sheet "Jawaban_Online".`,
+    students: mapped,
+  };
+}
+
 /**
  * Clean & Production-Ready Google Apps Script (Code.gs) Source Code for Teachers
  * Dapat langsung di-copy dan di-paste ke Google Sheets > Extensions > Apps Script
@@ -336,6 +787,7 @@ export const GAS_SCRIPT_TEMPLATE = `/**
  * 1. Menerima rekap nilai hasil koreksi (otomatis dibuatkan sheet 'Rekap_Nilai')
  * 2. Menyediakan data siswa & jawaban (sheet 'Data_Siswa')
  * 3. Menyimpan & mengambil bank soal & kunci jawaban (sheet 'Kunci_Soal')
+ * 4. Mengelola Ujian Online Siswa via Link & Token (sheet 'Ujian_Aktif' & 'Jawaban_Online')
  * 
  * CARA MEMASANG:
  * 1. Buka Google Spreadsheet baru di Google Drive Anda.
@@ -401,6 +853,18 @@ function handleAction(action, payload) {
 
     case 'GET_QUESTIONS':
       return getQuestionsFromSheet(ss);
+
+    case 'PUBLISH_ONLINE_EXAM':
+      return publishOnlineExam(ss, payload);
+
+    case 'GET_ONLINE_EXAM':
+      return getOnlineExam(ss, payload);
+
+    case 'SUBMIT_ONLINE_ANSWER':
+      return submitOnlineAnswer(ss, payload);
+
+    case 'GET_ONLINE_ANSWERS':
+      return getOnlineAnswers(ss, payload);
 
     default:
       return createJsonResponse({
@@ -719,6 +1183,306 @@ function getQuestionsFromSheet(ss) {
     success: true,
     message: 'Berhasil membaca ' + list.length + ' soal dari sheet "' + sheetName + '".',
     data: { questions: list }
+  });
+}
+
+/**
+ * 6. PUBLIKASIKAN STRUKTUR SOAL & TOKEN UJIAN ONLINE KE SHEET 'Ujian_Aktif'
+ * Catatan keamanan: Struktur soal yang disimpan TIDAK mengandung kunci jawaban.
+ */
+function publishOnlineExam(ss, payload) {
+  var exam = payload.exam || {};
+  var examId = String(exam.examId || 'UJIAN-AKTIF').trim();
+  var token = String(exam.token || '').trim().toUpperCase();
+
+  if (!token) {
+    return createJsonResponse({
+      success: false,
+      message: 'Token Ujian tidak boleh kosong.'
+    });
+  }
+
+  // Sanitasi tambahan di sisi server GAS agar kunci jawaban tidak pernah tersimpan di Ujian_Aktif
+  var cleanQuestions = (exam.questions || []).map(function(q) {
+    var item = {
+      id: q.id,
+      number: q.number,
+      type: q.type,
+      prompt: q.prompt,
+      weight: q.weight
+    };
+    if (q.options) item.options = q.options;
+    if (q.pgkOptions) {
+      item.pgkOptions = q.pgkOptions.map(function(o) {
+        return { id: o.id, label: o.label };
+      });
+    }
+    if (q.bsStatements) {
+      item.bsStatements = q.bsStatements.map(function(s) {
+        return { id: s.id, statement: s.statement };
+      });
+    }
+    if (q.isMathEquivalent) item.isMathEquivalent = true;
+    return item;
+  });
+
+  var cleanExam = {
+    examId: examId,
+    token: token,
+    title: exam.title || 'Asesmen Digital Siswa',
+    subject: exam.subject || '-',
+    gradeClass: exam.gradeClass || '-',
+    teacherName: exam.teacherName || '-',
+    schoolName: exam.schoolName || '-',
+    semester: exam.semester || '-',
+    academicYear: exam.academicYear || '-',
+    kkm: exam.kkm || 75,
+    publishedAt: exam.publishedAt || new Date().toISOString(),
+    questions: cleanQuestions
+  };
+
+  var sheetName = 'Ujian_Aktif';
+  var sheet = ss.getSheetByName(sheetName);
+  var headers = ['ExamID', 'Token', 'Judul_Ujian', 'Mata_Pelajaran', 'Kelas', 'Guru', 'Sekolah', 'Published_At', 'JSON_Struktur_Soal'];
+
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#4338ca').setFontColor('#ffffff').setFontWeight('bold');
+  } else if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#4338ca').setFontColor('#ffffff').setFontWeight('bold');
+  }
+
+  var rowValues = [
+    examId,
+    token,
+    cleanExam.title,
+    cleanExam.subject,
+    cleanExam.gradeClass,
+    cleanExam.teacherName,
+    cleanExam.schoolName,
+    cleanExam.publishedAt,
+    JSON.stringify(cleanExam)
+  ];
+
+  // Perbarui baris jika ExamID sudah ada, atau tambah baris baru
+  var data = sheet.getDataRange().getValues();
+  var targetRow = -1;
+  for (var r = 1; r < data.length; r++) {
+    if (String(data[r][0]).trim() === examId) {
+      targetRow = r + 1;
+      break;
+    }
+  }
+
+  if (targetRow > 0) {
+    sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+  }
+
+  return createJsonResponse({
+    success: true,
+    message: 'Ujian "' + examId + '" dengan Token "' + token + '" berhasil dipublikasikan ke sheet "' + sheetName + '".',
+    data: {
+      examId: examId,
+      token: token,
+      questionCount: cleanQuestions.length
+    }
+  });
+}
+
+/**
+ * 7. VALIDASI TOKEN & AMBIL STRUKTUR SOAL UJIAN DARI SHEET 'Ujian_Aktif'
+ */
+function getOnlineExam(ss, payload) {
+  var sheetName = 'Ujian_Aktif';
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet || sheet.getLastRow() <= 1) {
+    return createJsonResponse({
+      success: false,
+      message: 'Belum ada ujian online yang dipublikasikan oleh guru.'
+    });
+  }
+
+  var reqExamId = String(payload.examId || '').trim();
+  var reqToken = String(payload.token || '').trim().toUpperCase();
+
+  if (!reqToken) {
+    return createJsonResponse({
+      success: false,
+      message: 'Token Ujian wajib dimasukkan.'
+    });
+  }
+
+  var data = sheet.getDataRange().getValues();
+  var matchedRow = null;
+
+  for (var r = 1; r < data.length; r++) {
+    var rowExamId = String(data[r][0] || '').trim();
+    if (!reqExamId || rowExamId === reqExamId) {
+      matchedRow = data[r];
+      if (reqExamId && rowExamId === reqExamId) break;
+    }
+  }
+
+  if (!matchedRow) {
+    return createJsonResponse({
+      success: false,
+      message: 'ID Ujian "' + reqExamId + '" tidak ditemukan.'
+    });
+  }
+
+  var actualToken = String(matchedRow[1] || '').trim().toUpperCase();
+  if (reqToken !== actualToken) {
+    return createJsonResponse({
+      success: false,
+      message: 'Token Ujian tidak sesuai! Pastikan huruf kapital/angka benar.'
+    });
+  }
+
+  var examJsonStr = String(matchedRow[8] || '{}');
+  var examObj = JSON.parse(examJsonStr);
+
+  return createJsonResponse({
+    success: true,
+    message: 'Token valid. Memuat lembar jawaban ujian.',
+    data: {
+      exam: examObj
+    }
+  });
+}
+
+/**
+ * 8. SIMPAN JAWABAN DIGITAL SISWA KE SHEET 'Jawaban_Online'
+ * Kolom: Timestamp | ExamID | Nama | Kelas | No_Absen | JSON_Jawaban | Jumlah_Pindah_Tab
+ */
+function submitOnlineAnswer(ss, payload) {
+  var examId = String(payload.examId || '').trim();
+  var token = String(payload.token || '').trim().toUpperCase();
+  var studentName = String(payload.studentName || '').trim();
+  var studentClass = String(payload.studentClass || '').trim();
+  var attendanceNumber = String(payload.attendanceNumber || '').trim();
+  var answers = payload.answers || {};
+  var tabSwitchCount = Number(payload.tabSwitchCount || 0);
+  var timestamp = payload.timestamp || new Date().toISOString();
+
+  if (!studentName) {
+    return createJsonResponse({
+      success: false,
+      message: 'Nama lengkap siswa wajib diisi.'
+    });
+  }
+
+  // Verifikasi ulang token terhadap sheet Ujian_Aktif jika ada
+  var activeSheet = ss.getSheetByName('Ujian_Aktif');
+  if (activeSheet && activeSheet.getLastRow() > 1) {
+    var activeData = activeSheet.getDataRange().getValues();
+    var tokenValid = false;
+    for (var i = 1; i < activeData.length; i++) {
+      var rExamId = String(activeData[i][0] || '').trim();
+      var rToken = String(activeData[i][1] || '').trim().toUpperCase();
+      if ((!examId || rExamId === examId) && rToken === token) {
+        tokenValid = true;
+        break;
+      }
+    }
+    if (!tokenValid) {
+      return createJsonResponse({
+        success: false,
+        message: 'Token Ujian tidak valid atau sesi ujian telah berubah. Hubungi guru pengawas.'
+      });
+    }
+  }
+
+  var sheetName = 'Jawaban_Online';
+  var sheet = ss.getSheetByName(sheetName);
+  var headers = ['Timestamp', 'ExamID', 'Nama', 'Kelas', 'No_Absen', 'JSON_Jawaban', 'Jumlah_Pindah_Tab'];
+
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#0f766e').setFontColor('#ffffff').setFontWeight('bold');
+  } else if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setBackground('#0f766e').setFontColor('#ffffff').setFontWeight('bold');
+  }
+
+  sheet.appendRow([
+    timestamp,
+    examId,
+    studentName,
+    studentClass,
+    "'" + attendanceNumber,
+    JSON.stringify(answers),
+    tabSwitchCount
+  ]);
+
+  return createJsonResponse({
+    success: true,
+    message: 'Jawaban atas nama "' + studentName + '" berhasil dikumpulkan!',
+    timestamp: timestamp
+  });
+}
+
+/**
+ * 9. TARIK SEMUA JAWABAN DIGITAL SISWA DARI SHEET 'Jawaban_Online'
+ */
+function getOnlineAnswers(ss, payload) {
+  var sheetName = 'Jawaban_Online';
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet || sheet.getLastRow() <= 1) {
+    return createJsonResponse({
+      success: true,
+      message: 'Belum ada jawaban siswa di sheet "' + sheetName + '".',
+      data: { submissions: [] }
+    });
+  }
+
+  var filterExamId = payload && payload.examId ? String(payload.examId).trim() : '';
+  var data = sheet.getDataRange().getValues();
+  var submissions = [];
+
+  for (var r = 1; r < data.length; r++) {
+    var row = data[r];
+    var rowTimestamp = String(row[0] || '');
+    var rowExamId = String(row[1] || '').trim();
+    var rowNama = String(row[2] || '').trim();
+    var rowKelas = String(row[3] || '').trim();
+    var rowAbsen = String(row[4] || '').replace(/^'/, '').trim();
+    var rowJsonStr = String(row[5] || '{}');
+    var rowTabCount = Number(row[6] || 0);
+
+    if (!rowNama) continue;
+    if (filterExamId && rowExamId && rowExamId !== filterExamId) continue;
+
+    var parsedAnswers = {};
+    try {
+      parsedAnswers = JSON.parse(rowJsonStr);
+    } catch (e) {
+      parsedAnswers = {};
+    }
+
+    submissions.push({
+      id: 'online_gas_' + r,
+      timestamp: rowTimestamp,
+      examId: rowExamId,
+      studentName: rowNama,
+      studentClass: rowKelas,
+      attendanceNumber: rowAbsen,
+      answers: parsedAnswers,
+      tabSwitchCount: rowTabCount
+    });
+  }
+
+  return createJsonResponse({
+    success: true,
+    message: 'Berhasil menarik ' + submissions.length + ' jawaban siswa dari sheet "' + sheetName + '".',
+    data: {
+      submissions: submissions,
+      count: submissions.length
+    }
   });
 }
 
