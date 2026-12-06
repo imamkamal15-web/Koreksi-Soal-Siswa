@@ -311,18 +311,20 @@ function TeacherDashboard() {
     <div className="space-y-6">
       {/* VIEW 1: Perangkat Soal & Identitas Asesmen (Dengan Headbar Khusus Fitur) */}
       {activeTab === 'config' && (
-        <AssessmentConfigView
-          meta={meta}
-          setMeta={setMeta}
-          questions={questions}
-          setQuestions={setQuestions}
-          onProceedToImport={() => setActiveTab('import')}
-        />
+        <div key="view-config">
+          <AssessmentConfigView
+            meta={meta}
+            setMeta={setMeta}
+            questions={questions}
+            setQuestions={setQuestions}
+            onProceedToImport={() => setActiveTab('import')}
+          />
+        </div>
       )}
 
       {/* VIEW 2: Data Ingestion (CSV / OCR Scan / Form) */}
       {activeTab === 'import' && (
-        <div className="space-y-6">
+        <div key="view-import" className="space-y-6">
           <ErrorBoundary
             fallbackTitle="Menu Impor Jawaban Mengalami Kendala"
             onReset={() => setActiveTab('config')}
@@ -361,7 +363,7 @@ function TeacherDashboard() {
 
       {/* VIEW 3: Hasil Koreksi & Override Guru */}
       {activeTab === 'results' && (
-        <div className="space-y-6">
+        <div key="view-results" className="space-y-6">
           <GradingResultsView
             meta={meta}
             questions={questions}
@@ -379,7 +381,7 @@ function TeacherDashboard() {
 
       {/* VIEW 4: Analisis Diagnostik Kelas & Miskonsepsi */}
       {activeTab === 'diagnostics' && (
-        <div className="space-y-6">
+        <div key="view-diagnostics" className="space-y-6">
           <ClassDiagnosticsView
             meta={meta}
             questions={questions}
@@ -393,7 +395,7 @@ function TeacherDashboard() {
 
       {/* VIEW 5: Program Remedial & Pengayaan Personal */}
       {activeTab === 'remedial' && (
-        <div className="space-y-6">
+        <div key="view-remedial" className="space-y-6">
           <RemedialPengayaanView
             meta={meta}
             questions={questions}
@@ -406,7 +408,7 @@ function TeacherDashboard() {
 
       {/* VIEW 6: Laporan Cetak Resmi Siap Print/PDF */}
       {activeTab === 'print' && (
-        <div className="space-y-6">
+        <div key="view-print" className="space-y-6">
           <PrintReportView
             meta={meta}
             questions={questions}
@@ -461,13 +463,14 @@ function TeacherDashboard() {
                 {meta.schoolName || 'SD Negeri Gentan'}
               </div>
               <div className="text-[10px] text-blue-400 font-medium truncate">
-                {activeTab === 'config' && 'Perangkat Soal'}
-                {activeTab === 'import' && 'Impor & Scan Jawaban'}
-                {activeTab === 'results' && 'Hasil Koreksi'}
-                {activeTab === 'diagnostics' && 'Diagnostik Kelas'}
-                {activeTab === 'remedial' && 'Remedial & Pengayaan'}
-                {activeTab === 'print' && 'Laporan Cetak'}
-                {' · '}{meta.gradeClass}
+                {activeTab === 'config' && <span key="lbl-config">Perangkat Soal</span>}
+                {activeTab === 'import' && <span key="lbl-import">Impor &amp; Scan Jawaban</span>}
+                {activeTab === 'results' && <span key="lbl-results">Hasil Koreksi</span>}
+                {activeTab === 'diagnostics' && <span key="lbl-diagnostics">Diagnostik Kelas</span>}
+                {activeTab === 'remedial' && <span key="lbl-remedial">Remedial &amp; Pengayaan</span>}
+                {activeTab === 'print' && <span key="lbl-print">Laporan Cetak</span>}
+                <span>{' · '}</span>
+                <span>{meta.gradeClass}</span>
               </div>
             </div>
           </div>

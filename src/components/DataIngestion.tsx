@@ -877,16 +877,16 @@ NISN: 0081234511
             title="Salin Kolom ke Clipboard lalu Ctrl+V di Excel / Spreadsheet"
           >
             {copiedClipboard ? (
-              <>
+              <span key="clip-copied" className="inline-flex items-center gap-1">
                 <Check className="w-3.5 h-3.5 text-emerald-600" />
                 <span className="text-emerald-700 font-bold">Tersalin!</span>
-              </>
+              </span>
             ) : (
-              <>
+              <span key="clip-idle" className="inline-flex items-center gap-1">
                 <Copy className="w-3.5 h-3.5 text-slate-600" />
                 <span className="hidden sm:inline">Salin Format</span>
                 <span className="sm:hidden">Salin</span>
-              </>
+              </span>
             )}
           </button>
 
@@ -904,6 +904,8 @@ NISN: 0081234511
 
           {safeSubmissions.length === 0 ? (
             <button
+              key="btn-load-sample"
+              type="button"
               onClick={() => onChange(SAMPLE_STUDENTS)}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors border border-blue-200 shadow-2xs"
               title="Muat 5 respon sampel"
@@ -914,6 +916,8 @@ NISN: 0081234511
             </button>
           ) : (
             <button
+              key="btn-clear-all"
+              type="button"
               onClick={() => onChange([])}
               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] sm:text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
               title="Kosongkan Semua Siswa"
@@ -1032,10 +1036,11 @@ NISN: 0081234511
         {/* TAB UJIAN ONLINE (VIA LINK) */}
         {activeImportMode === 'online' && (
           <ErrorBoundary
+            key="tab-online-link"
             fallbackTitle="Panel Ujian Online Mengalami Kendala"
             onReset={() => setActiveImportMode('table')}
           >
-            <div className="space-y-4">
+            <div key="tab-online-link-body" className="space-y-4">
               <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
@@ -1158,7 +1163,11 @@ NISN: 0081234511
                   disabled={isPublishingOnline || safeQuestions.length === 0}
                   className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white text-xs font-bold rounded-xl shadow-xs transition-colors"
                 >
-                  {copiedStudentLink ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
+                  {copiedStudentLink ? (
+                    <Check key="ico-link-copied" className="w-4 h-4" />
+                  ) : (
+                    <Link2 key="ico-link-idle" className="w-4 h-4" />
+                  )}
                   <span>
                     {isPublishingOnline
                       ? 'Mempublikasikan Soal...'
@@ -1195,6 +1204,7 @@ NISN: 0081234511
 
               {onlineNotice && (
                 <div
+                  key="online-notice-box"
                   className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
                     onlineNotice.type === 'success'
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
@@ -1202,9 +1212,9 @@ NISN: 0081234511
                   }`}
                 >
                   {onlineNotice.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <CheckCircle2 key="notice-ok" className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   ) : (
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <AlertCircle key="notice-err" className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                   )}
                   <span>{onlineNotice.message}</span>
                 </div>
@@ -1214,11 +1224,12 @@ NISN: 0081234511
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-bold text-slate-800">Link Akses Siswa:</span>
-                  {formatPublishedTime(lastPublishedAt) && (
-                    <span className="font-mono text-slate-500">
-                      Terakhir publikasi: {formatPublishedTime(lastPublishedAt)}
+                  {formatPublishedTime(lastPublishedAt) ? (
+                    <span key="published-timestamp" className="font-mono text-slate-500">
+                      <span>Terakhir publikasi: </span>
+                      <span>{formatPublishedTime(lastPublishedAt)}</span>
                     </span>
-                  )}
+                  ) : null}
                 </div>
                 <div className="flex items-center gap-2">
                   <input
@@ -1239,15 +1250,15 @@ NISN: 0081234511
                     className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg inline-flex items-center gap-1 shrink-0"
                   >
                     {copiedStudentLink ? (
-                      <>
+                      <span key="link-copied" className="inline-flex items-center gap-1">
                         <Check className="w-3.5 h-3.5 text-emerald-600" />
                         <span>Tersalin</span>
-                      </>
+                      </span>
                     ) : (
-                      <>
+                      <span key="link-copy" className="inline-flex items-center gap-1">
                         <Copy className="w-3.5 h-3.5" />
                         <span>Salin</span>
-                      </>
+                      </span>
                     )}
                   </button>
                 </div>
@@ -1259,6 +1270,7 @@ NISN: 0081234511
         {/* TAB 0: CAMERA / FOTO SCAN OCR (Hanya Aktif Saat Dipilih Guru) */}
         {activeImportMode === 'camera' && (
           <ErrorBoundary
+            key="tab-camera"
             fallbackTitle="Pemindai Kamera / Foto Mengalami Kendala"
             onReset={() => setActiveImportMode('ocr')}
           >
@@ -1277,7 +1289,7 @@ NISN: 0081234511
 
         {/* TAB 1: SPREADSHEET MATRIX (Masing-Masing Nomor Soal Punya Kolom Sendiri-Sendiri) */}
         {activeImportMode === 'table' && (
-          <div className="space-y-4">
+          <div key="tab-table" className="space-y-4">
             <div className="flex items-center justify-between gap-3">
               <span className="text-xs text-slate-600 font-medium">
                 Klik langsung pada sel mana pun untuk mengetik / mengedit jawaban siswa:
@@ -1315,23 +1327,24 @@ NISN: 0081234511
                     {/* Kolom 4 s/d Seterusnya: Kolom Soal Sendiri-Sendiri */}
                     {safeQuestions.map((q) => (
                       <th
-                        key={q?.id || q?.number}
+                        key={q?.id ? `th-${q.id}` : `th-no-${q?.number ?? 'x'}`}
                         className="py-2 px-3 min-w-[130px] max-w-[190px] border-r border-slate-300 align-top bg-slate-50 hover:bg-blue-50/50 transition-colors text-center"
                       >
                         <div className="space-y-0.5">
                           <div className="font-bold text-slate-900 text-xs">
-                            Soal {q?.number ?? '-'}
+                            <span>Soal </span>
+                            <span>{q?.number ?? '-'}</span>
                           </div>
                           <div className="text-[10px] text-blue-700 bg-blue-100/80 px-1 rounded uppercase font-semibold">
-                            {q?.type || 'pg'}
+                            <span>{q?.type || 'pg'}</span>
                           </div>
                           <div className="text-[9px] text-slate-400 font-sans truncate">
-                            {q?.type === 'pg' && 'Isi: A/B/C/D'}
-                            {q?.type === 'pgk' && 'Isi: A, C, D'}
-                            {q?.type === 'bs' && 'Isi: B, S, B'}
-                            {q?.type === 'isian' && 'Isi: Jawaban'}
-                            {q?.type === 'hitungan' && 'Isi: Hasil/Rumus'}
-                            {q?.type === 'esai' && 'Isi: Kalimat'}
+                            {q?.type === 'pg' && <span key="hint-pg">Isi: A/B/C/D</span>}
+                            {q?.type === 'pgk' && <span key="hint-pgk">Isi: A, C, D</span>}
+                            {q?.type === 'bs' && <span key="hint-bs">Isi: B, S, B</span>}
+                            {q?.type === 'isian' && <span key="hint-isian">Isi: Jawaban</span>}
+                            {q?.type === 'hitungan' && <span key="hint-hitungan">Isi: Hasil/Rumus</span>}
+                            {q?.type === 'esai' && <span key="hint-esai">Isi: Kalimat</span>}
                           </div>
                         </div>
                       </th>
@@ -1345,7 +1358,10 @@ NISN: 0081234511
 
                 <tbody className="divide-y divide-slate-200">
                   {safeSubmissions.map((sub, idx) => (
-                    <tr key={sub?.id || `std_${idx}`} className="hover:bg-blue-50/30 transition-colors">
+                    <tr
+                      key={sub?.id ? `row-${sub.id}` : `row-nisn-${sub?.nisn || 'empty'}-${sub?.name || 'anon'}`}
+                      className="hover:bg-blue-50/30 transition-colors"
+                    >
                       {/* Sel Kolom No */}
                       <td className="py-1.5 px-3 text-center font-mono text-slate-400 border-r border-slate-200 bg-slate-50/50">
                         {idx + 1}
@@ -1391,7 +1407,10 @@ NISN: 0081234511
                           : String(rawVal ?? '');
 
                         return (
-                          <td key={q?.id || q?.number} className="py-1 px-2 border-r border-slate-200">
+                          <td
+                            key={q?.id ? `cell-${sub?.id}-${q.id}` : `cell-${sub?.id}-no-${q?.number ?? 'x'}`}
+                            className="py-1 px-2 border-r border-slate-200"
+                          >
                             <input
                               type="text"
                               value={displayVal}
@@ -1456,13 +1475,23 @@ NISN: 0081234511
 
         {/* TAB 2: PASTE BARIS DARI EXCEL */}
         {activeImportMode === 'paste' && (
-          <div className="space-y-4">
+          <div key="tab-paste" className="space-y-4">
             <div className="p-4 bg-indigo-50/70 rounded-xl border border-indigo-200 text-xs text-indigo-950 space-y-2">
               <strong className="text-indigo-900 block font-bold text-sm">
                 📋 Paste Cepat dari Microsoft Excel / Google Sheets
               </strong>
               <p className="text-[11px] text-indigo-900 leading-relaxed">
-                Di file Excel Anda, cukup <strong>blok kolom</strong>: <code>Nama Siswa, NISN, Soal 1, Soal 2, Soal 3...</code> lalu tekan <strong>Ctrl+C</strong>. Kemudian klik kotak di bawah dan tekan <strong>Ctrl+V</strong> lalu klik tombol <em>Masukkan ke Tabel</em>.
+                <span>Di file Excel Anda, cukup </span>
+                <strong>blok kolom</strong>
+                <span>: </span>
+                <code>Nama Siswa, NISN, Soal 1, Soal 2, Soal 3...</code>
+                <span> lalu tekan </span>
+                <strong>Ctrl+C</strong>
+                <span>. Kemudian klik kotak di bawah dan tekan </span>
+                <strong>Ctrl+V</strong>
+                <span> lalu klik tombol </span>
+                <em>Masukkan ke Tabel</em>
+                <span>.</span>
               </p>
             </div>
 
@@ -1488,7 +1517,7 @@ NISN: 0081234511
 
         {/* TAB 3: UNGGAH BERKAS CSV */}
         {activeImportMode === 'csv' && (
-          <div className="space-y-4">
+          <div key="tab-upload" className="space-y-4">
             <div className="p-4 bg-emerald-50/60 rounded-xl border border-emerald-200 text-xs text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <strong className="block text-sm font-bold text-emerald-900">
@@ -1538,7 +1567,7 @@ NISN: 0081234511
 
         {/* TAB 4: SCAN OCR */}
         {activeImportMode === 'ocr' && (
-          <div className="space-y-4">
+          <div key="tab-ocr" className="space-y-4">
             {/* BANNER TEMPLATE LJK SIAP CETAK / UNDUH */}
             <div className="bg-gradient-to-r from-blue-50 via-indigo-50 to-purple-50 border border-blue-200 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs">
               <div className="flex items-center gap-3">
@@ -1588,14 +1617,20 @@ NISN: 0081234511
             />
 
             {ocrCleanedNotes.length > 0 && (
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-600 space-y-1">
+              <div key="ocr-notes-box" className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-600 space-y-1">
                 <span className="font-bold text-slate-800 block">Log Pembersihan OCR:</span>
-                {ocrCleanedNotes.map((note, idx) => (
-                  <div key={idx} className="flex items-center gap-1.5 text-emerald-700">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>{note}</span>
-                  </div>
-                ))}
+                {ocrCleanedNotes.map((note, notePos) => {
+                  const occurrence = ocrCleanedNotes
+                    .slice(0, notePos)
+                    .filter((prevNote) => prevNote === note).length;
+                  const safeKey = `ocr-note-${occurrence}-${note.slice(0, 40)}`;
+                  return (
+                    <div key={safeKey} className="flex items-center gap-1.5 text-emerald-700">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{note}</span>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -1633,7 +1668,10 @@ NISN: 0081234511
                 title="Deteksi piksel OMR lokal khusus Pilihan Ganda saat memindai PDF (otomatis fallback ke AI Vision bila 4 sudut gagal terdeteksi)"
               >
                 <Crosshair className={`w-3.5 h-3.5 ${usePrecisionOmrPdf ? 'text-indigo-700' : 'text-slate-400'}`} />
-                <span>Mode OMR Presisi (Beta): {usePrecisionOmrPdf ? 'AKTIF' : 'MATI'}</span>
+                <span className="inline-flex items-center gap-1">
+                  <span>Mode OMR Presisi (Beta):</span>
+                  <span>{usePrecisionOmrPdf ? 'AKTIF' : 'MATI'}</span>
+                </span>
               </button>
 
               <button
@@ -1648,16 +1686,23 @@ NISN: 0081234511
 
             {/* Progress & Status Pemindaian PDF Per-Halaman */}
             {pdfScanState && (
-              <div className="p-3.5 bg-indigo-50/80 border border-indigo-200 rounded-xl space-y-2">
+              <div key="pdf-scan-status" className="p-3.5 bg-indigo-50/80 border border-indigo-200 rounded-xl space-y-2">
                 <div className="flex items-center justify-between gap-2 text-xs font-bold text-indigo-950">
                   <span className="truncate">
-                    {pdfScanState.isRunning
-                      ? `Memindai PDF Halaman ${pdfScanState.currentPage} dari ${pdfScanState.totalPages}: ${pdfScanState.fileName}`
-                      : `PDF Selesai: ${pdfScanState.fileName}`}
+                    {pdfScanState.isRunning ? (
+                      <span key="pdf-running">
+                        {`Memindai PDF Halaman ${pdfScanState.currentPage} dari ${pdfScanState.totalPages}: ${pdfScanState.fileName}`}
+                      </span>
+                    ) : (
+                      <span key="pdf-done">
+                        {`PDF Selesai: ${pdfScanState.fileName}`}
+                      </span>
+                    )}
                   </span>
                   <div className="flex items-center gap-2 shrink-0">
                     {pdfScanState.isRunning ? (
                       <button
+                        key="btn-pdf-stop"
                         type="button"
                         onClick={() => {
                           pdfCancelRef.current = true;
@@ -1669,18 +1714,19 @@ NISN: 0081234511
                       </button>
                     ) : (
                       <button
+                        key="btn-pdf-table"
                         type="button"
                         onClick={() => setActiveImportMode('table')}
                         className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-md"
                       >
-                        Lihat Tabel ({safeSubmissions.length})
+                        <span>{`Lihat Tabel (${safeSubmissions.length})`}</span>
                       </button>
                     )}
                   </div>
                 </div>
 
                 {pdfScanState.totalPages > 0 && (
-                  <div className="w-full h-2 bg-indigo-100 rounded-full overflow-hidden">
+                  <div key="pdf-progress-bar" className="w-full h-2 bg-indigo-100 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-indigo-600 transition-all duration-300"
                       style={{
@@ -1694,27 +1740,29 @@ NISN: 0081234511
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-indigo-900">
                   <span>
-                    Tersimpan otomatis per halaman: <strong>{pdfScanState.savedCount} siswa</strong> (Resolusi HD + Penajaman Kontras LJK)
+                    <span>Tersimpan otomatis per halaman: </span>
+                    <strong>{`${pdfScanState.savedCount} siswa`}</strong>
+                    <span> (Resolusi HD + Penajaman Kontras LJK)</span>
                   </span>
                   {(pdfScanState?.failedPages?.length || 0) > 0 && (
-                    <span className="text-rose-700 font-semibold">
-                      Gagal: {pdfScanState.failedPages.length} halaman
+                    <span key="pdf-fail-count" className="text-rose-700 font-semibold">
+                      <span>{`Gagal: ${pdfScanState.failedPages.length} halaman`}</span>
                     </span>
                   )}
                 </div>
 
                 {pdfScanState.error && (
-                  <div className="flex items-start gap-1.5 text-xs text-rose-700 font-medium bg-white p-2 rounded-lg border border-rose-200">
+                  <div key="pdf-error-box" className="flex items-start gap-1.5 text-xs text-rose-700 font-medium bg-white p-2 rounded-lg border border-rose-200">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{pdfScanState.error}</span>
                   </div>
                 )}
 
                 {!pdfScanState.isRunning && (pdfScanState?.failedPages?.length || 0) > 0 && (
-                  <div className="text-[10px] text-rose-700 bg-white p-2 rounded-lg border border-rose-200 space-y-0.5 max-h-24 overflow-y-auto">
+                  <div key="pdf-failed-list" className="text-[10px] text-rose-700 bg-white p-2 rounded-lg border border-rose-200 space-y-0.5 max-h-24 overflow-y-auto">
                     {(pdfScanState.failedPages || []).map((fp) => (
-                      <div key={fp.page}>
-                        Hal. {fp.page}: {fp.reason}
+                      <div key={`pdf-fail-p${fp.page}`}>
+                        <span>{`Hal. ${fp.page}: ${fp.reason}`}</span>
                       </div>
                     ))}
                   </div>
@@ -1727,7 +1775,7 @@ NISN: 0081234511
 
       {/* MODAL PANDUAN FORMAT */}
       {showGuideModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+        <div key="modal-guide" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
           <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -1781,6 +1829,7 @@ NISN: 0081234511
       {/* MODAL TEMPLATE LEMBAR JAWABAN SISWA (LJK CETAK A4) */}
       {showAnswerSheetModal && (
         <ErrorBoundary
+          key="modal-answer-sheet"
           fallbackTitle="Template LJK A4 Mengalami Kendala"
           onReset={() => setShowAnswerSheetModal(false)}
         >
